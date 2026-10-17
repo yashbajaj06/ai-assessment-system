@@ -1,0 +1,16 @@
+# dependencies and builds
+node_modules/
+client/dist/
+
+# secrets: never commit these
+.env
+.env.local
+.env.*.local
+server/.env
+
+# local data (the file database holds users and password hashes)
+server/data-store/
+server/uploads/
+
+*.log
+.DS_Store

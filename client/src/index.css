@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body {
+  background: #f4f6fd; /* light background only, as requested */
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Reusable "3D" glass card look used across the app */
+.glass-card {
+  background: rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 1.25rem;
+  box-shadow: 0 10px 30px -12px rgba(60, 70, 160, 0.25);
+}
+
+.tilt-wrap {
+  perspective: 1200px;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 px-5 py-2.5 text-sm font-semibold text-white shadow-soft transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-soft-lg active:translate-y-0;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-brand-200 bg-white px-5 py-2.5 text-sm font-semibold text-brand-700 shadow-sm transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-soft active:translate-y-0;
+}
+
+.input-field {
+  @apply w-full rounded-xl border border-slate-200 bg-white/80 px-4 py-2.5 text-sm text-slate-800 shadow-sm outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-100;
+}
+
+.section-title {
+  @apply text-2xl font-extrabold tracking-tight text-slate-800;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #cbd3f7; border-radius: 8px; }

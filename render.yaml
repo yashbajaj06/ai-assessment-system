@@ -1,0 +1,56 @@
+# Render Blueprint for the BACKEND (the Express API in /server).
+# Render dashboard -> New -> Blueprint -> pick your GitHub repo.
+# The React frontend is deployed separately on Vercel (client/vercel.json).
+# Step-by-step: DEPLOY.md
+#
+# Data lives in MongoDB Atlas (MONGODB_URI), so this service needs no disk and
+# can run on Render's free plan. Run ONE instance only: the app keeps a working
+# copy of the data in memory.
+services:
+  - type: web
+    name: ai-assessment-api
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Generated once by Render, then kept.
+      - key: JWT_SECRET
+        generateValue: true
+      # You fill these in on the Render dashboard (sync: false = asked for, never stored in git).
+      # Your Vercel address, e.g. https://my-app.vercel.app (no trailing slash).
+      # Several addresses can be separated by commas.
+      - key: CLIENT_URL
+        sync: false
+      # Atlas connection string, e.g. mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/assessment
+      - key: MONGODB_URI
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OLLAMA_API_KEY
+        sync: false
+      # Optional. Keep stored PDF/DOCX files on Cloudinary (otherwise they are
+      # rebuilt on demand, which is fine).
+      - key: CLOUDINARY_URL
+        sync: false
+      # Optional but recommended: real email for password reset / verification.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Optional: "Sign in with Google".
+      - key: GOOGLE_CLIENT_ID
+        sync: false
