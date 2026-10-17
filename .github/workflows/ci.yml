@@ -8,9 +8,6 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [20, 22]
     defaults:
       run:
         working-directory: server
@@ -18,7 +15,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          # Node 22.13 or newer: the coding-question sandbox needs it, and so does
+          # Render (render.yaml sets NODE_VERSION=22).
+          node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
