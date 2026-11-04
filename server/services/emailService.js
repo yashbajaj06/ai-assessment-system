@@ -14,8 +14,49 @@
 const nodemailer = require("nodemailer");
 const logger = require("../utils/logger");
 
+// Two ways to send, picked from the environment:
+//  - Brevo's web API (BREVO_API_KEY). Works on hosts that block SMTP ports,
+//    such as Render's free plan, and needs no domain: verify one sender address.
+//  - SMTP (SMTP_HOST/USER/PASS), for hosts that allow it.
+const brevoKey = () => String(process.env.BREVO_API_KEY || "").trim();
+const smtpConfigured = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+
 function isConfigured() {
-  return !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  return !!brevoKey() || smtpConfigured();
+}
+
+// "Name <a@b.com>" or "a@b.com" -> { name, email }
+function parseFrom(from) {
+  const m = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from);
+  return m ? { name: m[1].replace(/^"|"$/g, "") || undefined, email: m[2].trim() } : { email: from.trim() };
+}
+
+async function sendViaBrevo({ from, to, subject, text, html, attachments }) {
+  const body = {
+    sender: parseFrom(from),
+    to: [{ email: to }],
+    subject,
+    textContent: text,
+    htmlContent: html || undefined,
+  };
+  if (attachments && attachments.length) {
+    body.attachment = attachments.map((a) => ({ name: a.filename, content: Buffer.from(a.content).toString("base64") }));
+  }
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": brevoKey(), "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    let reason = `HTTP ${res.status}`;
+    try {
+      reason += `: ${(await res.json()).message || ""}`;
+    } catch {
+      // not JSON
+    }
+    throw new Error(`Brevo ${reason}`);
+  }
 }
 
 let transporter = null;
@@ -40,12 +81,16 @@ async function send({ to, subject, text, html, attachments }) {
   }
 
   try {
+    if (brevoKey()) {
+      await sendViaBrevo({ from, to, subject, text, html, attachments });
+      return { delivered: true, mode: "brevo" };
+    }
     await getTransporter().sendMail({ from, to, subject, text, html, attachments });
     return { delivered: true, mode: "smtp" };
   } catch (err) {
     // Never let an email provider outage break the request itself - log it
     // and fall back to console so the link is still recoverable.
-    logger.error("SMTP send failed, falling back to console log", { message: err.message });
+    logger.error("Email send failed, falling back to console log", { message: err.message });
     logger.info(`[email - SMTP failed, see link below] To: ${to} | Subject: ${subject}`, { body: text });
     return { delivered: false, mode: "console-fallback" };
   }
@@ -66,6 +111,17 @@ const emailService = {
       text: `Hi ${name || "there"},\n\nThanks for taking "${topic}". ${line}${note}\n\nYour marksheet is attached as a PDF.`,
       html: `<p>Hi ${esc(name || "there")},</p><p>Thanks for taking "${esc(topic)}". ${esc(line)}${esc(note)}</p><p>Your marksheet is attached as a PDF.</p>`,
       attachments: [{ filename, content: pdf, contentType: "application/pdf" }],
+    });
+  },
+
+  // A new account's login details. Only sent when the person creating it asks for it.
+  sendLoginDetailsEmail({ to, name, password, candidateId, loginUrl, by }) {
+    const idLine = candidateId ? `\nYour candidate ID: ${candidateId}` : "";
+    return send({
+      to,
+      subject: "Your login details",
+      text: `Hi ${name || "there"},\n\n${by || "Your trainer"} created an account for you.\n\nLog in here: ${loginUrl}\nEmail: ${to}\nPassword: ${password}${idLine}\n\nPlease keep this private.`,
+      html: `<p>Hi ${esc(name || "there")},</p><p>${esc(by || "Your trainer")} created an account for you.</p><p>Log in here: <a href="${esc(loginUrl)}">${esc(loginUrl)}</a><br>Email: ${esc(to)}<br>Password: <b>${esc(password)}</b>${candidateId ? `<br>Candidate ID: ${esc(candidateId)}` : ""}</p><p>Please keep this private.</p>`,
     });
   },
 

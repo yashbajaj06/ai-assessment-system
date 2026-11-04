@@ -7,9 +7,11 @@ const assessmentFiles = require("../services/assessmentFiles");
 const { stripLogo } = require("../utils/branding");
 const settingsService = require("../services/settingsService");
 const analyticsService = require("../services/analyticsService");
+const accounts = require("../services/accountService");
+const { roleOf, isSuperAdmin, isSuperAdminEmail, ROLES } = require("../utils/roles");
 
-function toPublicUser({ password, ...rest }) {
-  return rest;
+function toPublicUser({ password, emailVerificationTokenHash, resetPasswordTokenHash, ...rest }) {
+  return { ...rest, role: roleOf(rest), released: !!rest.releasedEmail };
 }
 
 // GET /api/admin/backup - streams the raw database file as a download.
@@ -66,13 +68,72 @@ async function listUsers(req, res, next) {
 }
 
 // PATCH /api/admin/users/:id/toggle-disable
+// An admin can switch off trainers and candidates. Only the Super Admin can
+// switch off an admin, and nobody can switch off the Super Admin.
 async function toggleDisableUser(req, res, next) {
   try {
     const user = Users.findById(req.params.id);
     if (!user) return res.status(404).json({ message: "User not found." });
-    if (user.role === "admin") return res.status(400).json({ message: "Admin accounts can't be disabled here." });
+    const target = roleOf(user);
+    if (isSuperAdminEmail(user.email) || user._id === req.user._id) {
+      return res.status(400).json({ message: "That account can't be disabled." });
+    }
+    if ((target === "admin" || target === "super_admin") && !isSuperAdmin(req.user)) {
+      return res.status(403).json({ message: "Only the Super Admin can disable an admin." });
+    }
+    if (user.releasedEmail) return res.status(400).json({ message: "This account was released. The person can sign up again with their email." });
     const updated = Users.update(user._id, { isDisabled: !user.isDisabled });
     res.json({ id: updated._id, isDisabled: updated.isDisabled });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/admin/users { name, email, role, password? } - Super Admin only.
+// Makes an admin or trainer account. A password is generated when none is given and shown once.
+async function createStaff(req, res, next) {
+  try {
+    const { name, email, role, password } = req.body || {};
+    if (!["super_admin", "admin", "trainer"].includes(role)) return res.status(400).json({ message: "Choose super admin, admin or trainer." });
+    const made = await accounts.createAccount({ name, email, password, role, createdBy: req.user._id });
+    if (made.error) return res.status(400).json({ message: made.error });
+    res.status(201).json({ user: toPublicUser(made.user), password: made.password });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/admin/users/:id/password { password? } - Super Admin only.
+// Passwords are stored as one-way hashes, so an old one can never be shown
+// again; this sets a new one (the one typed, or a generated one) instead.
+async function setUserPassword(req, res, next) {
+  try {
+    const user = Users.findById(req.params.id);
+    if (!user) return res.status(404).json({ message: "User not found." });
+    if (user._id === req.user._id) return res.status(400).json({ message: "Change your own password from your profile." });
+    if (user.releasedEmail) return res.status(400).json({ message: "This account was released." });
+    const done = await accounts.setPassword(user, req.body && req.body.password);
+    if (done.error) return res.status(400).json({ message: done.error });
+    res.json({ password: done.password });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PATCH /api/admin/users/:id/role { role } - Super Admin only.
+async function setUserRole(req, res, next) {
+  try {
+    const role = req.body && req.body.role;
+    if (!ROLES.includes(role)) return res.status(400).json({ message: "Choose a role." });
+    const user = Users.findById(req.params.id);
+    if (!user) return res.status(404).json({ message: "User not found." });
+    if (isSuperAdminEmail(user.email) || user._id === req.user._id) {
+      return res.status(400).json({ message: "That account's role can't be changed." });
+    }
+    if (user.releasedEmail) return res.status(400).json({ message: "This account was released." });
+    const updates = { role, tokenVersion: (user.tokenVersion || 0) + 1 };
+    if (role === "candidate" && !user.candidateId) updates.candidateId = accounts.newCandidateId();
+    res.json(toPublicUser(Users.update(user._id, updates)));
   } catch (err) {
     next(err);
   }
@@ -273,6 +334,9 @@ function getPlatformDefaults(req, res) {
 module.exports = {
   listUsers,
   toggleDisableUser,
+  createStaff,
+  setUserRole,
+  setUserPassword,
   listAllAssessments,
   listQuestionsForModeration,
   moderateQuestion,

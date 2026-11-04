@@ -111,7 +111,7 @@ test("full flow on MongoDB, then a restart that still has the data", async () =>
 });
 
 test("the admin backup works on MongoDB too", async () => {
-  const admin = makeUser("admin");
+  const admin = makeUser("super_admin");
   await backend.flush();
   const res = await request(app).get("/api/admin/backup").set(auth(admin.token));
   assert.equal(res.status, 200);

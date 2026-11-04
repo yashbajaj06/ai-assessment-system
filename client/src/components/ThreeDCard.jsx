@@ -5,12 +5,12 @@ import { useRef } from "react";
  * mouse cursor - the "3D" visual signature used across the whole app.
  * Pure CSS transform, no extra dependency.
  */
-export default function ThreeDCard({ children, className = "", intensity = 10 }) {
+export default function ThreeDCard({ children, className = "", intensity = 10, flat = false }) {
   const ref = useRef(null);
 
   function handleMouseMove(e) {
     const el = ref.current;
-    if (!el) return;
+    if (!el || flat) return;
     const rect = el.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;

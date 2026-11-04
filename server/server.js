@@ -13,6 +13,10 @@ const logger = require("./utils/logger");
 const authRoutes = require("./routes/authRoutes");
 const assessmentRoutes = require("./routes/assessmentRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const batchRoutes = require("./routes/batchRoutes");
+const accounts = require("./services/accountService");
+const { requireAuth } = require("./middleware/authMiddleware");
+const { requireTeacher } = require("./middleware/roleMiddleware");
 
 // ---------- Boot-time environment validation ----------
 // JWT_SECRET is the one thing that MUST be set correctly for the app to be
@@ -76,9 +80,13 @@ app.get("/api/health", (req, res) => res.json({ status: "ok", time: new Date().t
 app.use("/api/auth", authRoutes);
 app.use("/api/assessments", assessmentRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/batches", requireAuth, requireTeacher, batchRoutes.batches);
+app.use("/api/candidates", requireAuth, requireTeacher, batchRoutes.candidates);
+app.use("/api/people", requireAuth, requireTeacher, batchRoutes.people);
 // A logged-in student's own attempts across all assessments
-const { requireAuth } = require("./middleware/authMiddleware");
 const attemptCtrl = require("./controllers/attemptController");
+const batchCtrl = require("./controllers/batchController");
+app.get("/api/my-assignments", requireAuth, batchCtrl.myAssignments);
 app.get("/api/my-attempts", requireAuth, attemptCtrl.listMyAttempts);
 app.get("/api/my-attempts/:attemptId", requireAuth, attemptCtrl.getMyAttempt);
 app.get("/api/my-attempts/:attemptId/marksheet.pdf", requireAuth, attemptCtrl.myMarksheet);
@@ -98,6 +106,12 @@ if (require.main === module) {
     } catch (err) {
       logger.error(`Could not start the database (${err.message}). Check MONGODB_URI, or remove it to use the local file database.`);
       process.exit(1);
+    }
+    try {
+      const done = accounts.runStartupTasks();
+      if (done.released) logger.info(`Released ${done.released} old account(s). Their emails can sign up again.`);
+    } catch (err) {
+      logger.error(`Start-up account tasks failed: ${err.message}`);
     }
     const server = app.listen(PORT, () => logger.info(`Server running on http://localhost:${PORT}`));
 

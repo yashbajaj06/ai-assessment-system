@@ -124,3 +124,64 @@ Open the app from your Vercel address, log in, and make the share link from **Hi
 ## Running it on your own computer
 
 Nothing changes: `npm run dev` in `server/` and in `client/` (copy `server/.env.example` to `server/.env` first). Or double-click `start-lan.bat` to let phones on the same Wi-Fi use it.
+
+
+## Running code in every language (Judge0)
+
+Coding questions let students pick any language and press **Run** to see the output or the compile / runtime error.
+
+- **JavaScript** runs in the server's own sandbox. Nothing to set up.
+- **Every other language** (Python, Java, C++, C, C#, Go, Rust, Kotlin, ...) runs on a **Judge0** server. Judge0 is a service made to run untrusted code in an isolated sandbox, so student code never runs on your own server.
+
+Without a Judge0 server the app still works: other languages show "can't be run here", and that code is read by the AI marker and the teacher after submitting.
+
+### Add the settings on Render
+
+Render dashboard, your service, **Environment**, add:
+
+| Key | Value |
+|---|---|
+| `JUDGE0_URL` | the address of your Judge0, with no slash at the end |
+| `JUDGE0_KEY` | only for the RapidAPI-hosted Judge0: your RapidAPI key |
+| `JUDGE0_AUTH_TOKEN` | only if your own Judge0 asks for a token |
+
+Save. Render restarts the service.
+
+### Where to get a Judge0
+
+1. **Hosted on RapidAPI** (quickest). Subscribe to the "Judge0 CE" API there. The basic plan is free but small: every test of every run counts as one request, so it is fine for trying things out, not for a class.
+2. **Your own server** (best for real exams). Judge0 needs Docker on a Linux server that you control, with about 2 GB of memory. Render's free web service cannot run it, so this needs a small paid server (a cloud VM). Follow the install guide on the Judge0 site.
+
+### Check that it works
+
+On your own computer, with the same `JUDGE0_URL` in `server/.env`:
+
+    cd server
+    node scripts/check-judge.js
+
+It runs one tiny program in each language and prints OK or the reason it failed.
+
+Student code is sent to whichever Judge0 server you choose, so pick one you trust.
+
+## Accounts and roles
+
+There are four kinds of account: Super Admin, Admin, Trainer and Candidate.
+
+- Anyone who signs up on the site becomes a Trainer. The email in `SUPER_ADMIN_EMAIL` (default `yashkumarbajaj06@gmail.com`) becomes the Super Admin instead.
+- The Super Admin makes Admin and Trainer accounts and changes roles from Admin > Users. Settings and backup are Super Admin only.
+- Trainers create candidates (name + email; a password and a unique ID are generated), put them in batches, and give assessments to batches. Candidates log in with email and password and see only their assigned assessments and their results.
+- The first time this version starts, every account except the Super Admin's is switched off and its email is freed, so people can sign up again. Nothing is deleted. `node scripts/restore-accounts.js` puts the old accounts back (set `MONGODB_URI` to run it against Atlas).
+
+## Email (forgot password)
+
+Render's free plan blocks the SMTP ports, so Gmail SMTP won't work there. Use Brevo's web API instead (free, 300 emails a day, no domain needed):
+
+1. Sign up at brevo.com. Under Senders, add and verify the address you want mail to come from (a Gmail address is fine).
+2. SMTP & API > API Keys > create a key.
+3. On Render, add `BREVO_API_KEY` = that key and `EMAIL_FROM` = `Your Name <the verified address>`. The sender must be exactly the verified one.
+4. Check `CLIENT_URL` is your Vercel address, because reset links are built from it.
+
+## Batch results and login emails
+
+- Open a batch to see every member's status for each assessment given to it (not attempted, awaiting result, final) and download it as CSV.
+- When adding people, tick "Email each person their login" to send them their email, password and ID. It only works once email is set up (see Email above).

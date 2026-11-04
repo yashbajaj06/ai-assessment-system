@@ -195,7 +195,7 @@ function geminiModelChain() {
   return [...new Set([primary, ...fallbacks])];
 }
 
-async function callGeminiModel(model, prompt, deadline) {
+async function callGeminiModel(model, prompt, deadline, temperature = 0.7) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new ProviderError("GEMINI_API_KEY is not set.", { config: true });
 
@@ -207,7 +207,7 @@ async function callGeminiModel(model, prompt, deadline) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.7, responseMimeType: "application/json" },
+        generationConfig: { temperature, responseMimeType: "application/json" },
       }),
     },
     GEMINI_TIMEOUT_MS,
@@ -225,7 +225,7 @@ async function callGeminiModel(model, prompt, deadline) {
   return extractJsonArray(text);
 }
 
-async function callGemini(prompt, deadline, failures) {
+async function callGemini(prompt, deadline, failures, temperature) {
   if (!process.env.GEMINI_API_KEY) {
     failures.push("Gemini: GEMINI_API_KEY is not set.");
     return null;
@@ -240,7 +240,7 @@ async function callGemini(prompt, deadline, failures) {
     const retries = i === 0 ? GEMINI_RETRIES : Math.min(1, GEMINI_RETRIES);
     try {
       return await withRetries(`Gemini (${model})`, retries, geminiDeadline, () =>
-        callGeminiModel(model, prompt, geminiDeadline)
+        callGeminiModel(model, prompt, geminiDeadline, temperature)
       );
     } catch (err) {
       failures.push(`Gemini ${model}: ${err.message}`);
@@ -254,7 +254,7 @@ async function callGemini(prompt, deadline, failures) {
 
 // ---------- Provider 2: Ollama Cloud (secondary fallback) ----------
 
-async function callOllamaOnce(prompt, deadline) {
+async function callOllamaOnce(prompt, deadline, temperature = 0.7) {
   const apiKey = process.env.OLLAMA_API_KEY;
   if (!apiKey) throw new ProviderError("OLLAMA_API_KEY is not set.", { config: true });
   const model = process.env.OLLAMA_MODEL || "gpt-oss:20b";
@@ -266,7 +266,7 @@ async function callOllamaOnce(prompt, deadline) {
       { role: "user", content: prompt },
     ],
     stream: false,
-    options: { temperature: 0.7 },
+    options: { temperature },
   };
   // gpt-oss reasons before answering; "low" cuts that thinking time sharply,
   // which is what makes it fast enough to be a useful backup.
@@ -291,13 +291,13 @@ async function callOllamaOnce(prompt, deadline) {
   return extractJsonArray(text);
 }
 
-async function callOllama(prompt, deadline, failures) {
+async function callOllama(prompt, deadline, failures, temperature) {
   if (!process.env.OLLAMA_API_KEY) {
     failures.push("Ollama: OLLAMA_API_KEY is not set.");
     return null;
   }
   try {
-    return await withRetries("Ollama", OLLAMA_RETRIES, deadline, () => callOllamaOnce(prompt, deadline));
+    return await withRetries("Ollama", OLLAMA_RETRIES, deadline, () => callOllamaOnce(prompt, deadline, temperature));
   } catch (err) {
     failures.push(`Ollama: ${err.message}`);
     console.error(`Ollama gave up: ${err.message}`);
@@ -337,6 +337,23 @@ async function generateSectionQuestions({ topic, category, type, count, customPr
   );
   err.statusCode = 502;
   throw err;
+}
+
+// True when at least one AI provider has a key, so AI features can be offered.
+const isConfigured = () => !!(process.env.GEMINI_API_KEY || process.env.OLLAMA_API_KEY);
+
+// Sends any prompt that must be answered with a JSON array, through the same
+// Gemini -> Gemini fallbacks -> Ollama chain. Used where the answer isn't a
+// set of questions (for example marking written answers). Throws when every
+// provider fails; `err.message` is a short reason for the log, not for students.
+async function askJsonArray(prompt, { temperature = 0.2, budgetMs = TOTAL_BUDGET_MS } = {}) {
+  const deadline = Date.now() + budgetMs;
+  const failures = [];
+  const fromGemini = await callGemini(prompt, deadline, failures, temperature);
+  if (fromGemini) return fromGemini;
+  const fromOllama = await callOllama(prompt, deadline, failures, temperature);
+  if (fromOllama) return fromOllama;
+  throw new Error(failures.join(" | ") || "No AI provider is available.");
 }
 
 // Same as above, then checks the result for near-repeats of anything in
@@ -400,6 +417,8 @@ function estimateCostUSD(questionCount) {
 }
 
 module.exports = {
+  isConfigured,
+  askJsonArray,
   generateSectionQuestions,
   generateUniqueSectionQuestions,
   regenerateSingleQuestion,

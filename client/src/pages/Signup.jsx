@@ -8,6 +8,7 @@ import CaptchaField from "../components/CaptchaField";
 import PasswordInput from "../components/PasswordInput";
 import GoogleButton from "../components/GoogleButton";
 import { safeNext, loginPath } from "../utils/redirect";
+import { homePath } from "../utils/roles";
 
 export default function Signup() {
   const [form, setForm] = useState({ name: "", email: "", password: "", institute: "" });
@@ -26,7 +27,7 @@ export default function Signup() {
       const res = await api.post("/auth/google", { credential, remember: true });
       login(res.data.token, res.data.user, true);
       toast.success("Welcome!");
-      navigate(next || "/", { replace: true });
+      navigate(next || homePath(res.data.user.role), { replace: true });
     } catch (err) {
       toast.error(err.friendlyMessage || "Google sign-in failed.");
     } finally {

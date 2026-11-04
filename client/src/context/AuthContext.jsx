@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import api from "../api/axios";
 import { getToken, setToken, clearToken } from "../utils/session";
+import { isAdminRole, isCandidateRole } from "../utils/roles";
 
 const AuthContext = createContext(null);
 
@@ -36,7 +37,18 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, setUser, login, logout, loading, isAdmin: user?.role === "admin" }}>
+    <AuthContext.Provider value={{
+        user,
+        setUser,
+        login,
+        logout,
+        loading,
+        isAdmin: isAdminRole(user?.role),
+        isSuperAdmin: user?.role === "super_admin",
+        isCandidate: isCandidateRole(user?.role),
+        // Trainers, admins and the super admin: everyone who builds assessments.
+        isTeacher: !!user && !isCandidateRole(user.role),
+      }}>
       {children}
     </AuthContext.Provider>
   );

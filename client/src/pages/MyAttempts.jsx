@@ -36,19 +36,19 @@ export default function MyAttempts() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
-      <h1 className="section-title mb-1">My attempts</h1>
-      <p className="mb-8 text-sm text-slate-500">Assessments you took while logged in, with your marks.</p>
+      <h1 className="section-title mb-1">Results</h1>
+      <p className="mb-8 text-sm text-slate-500">Your marks appear here after your trainer publishes the result.</p>
 
       {attempts.length === 0 ? (
-        <ThreeDCard className="p-10 text-center text-slate-500">
-          You haven't taken any assessment while logged in yet. Open a link your teacher shared with you.
+        <ThreeDCard flat className="p-10 text-center text-slate-500">
+          You haven't submitted any assessment yet.
         </ThreeDCard>
       ) : (
         <div className="space-y-4">
           {attempts.map((a) => {
             const d = detail[a._id];
             return (
-              <ThreeDCard key={a._id} className="p-5">
+              <ThreeDCard flat key={a._id} className="p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="font-bold text-slate-800">{a.topic}</h3>

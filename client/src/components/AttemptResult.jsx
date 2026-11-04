@@ -3,6 +3,7 @@ import toast from "react-hot-toast";
 import ThreeDCard from "./ThreeDCard";
 import { useAuth } from "../context/AuthContext";
 import MarksheetButtons from "./MarksheetButtons";
+import CodeBlock from "./CodeBlock";
 
 const STATUS = {
   correct: { label: "Correct", cls: "bg-emerald-50 text-emerald-700" },
@@ -34,10 +35,17 @@ export function ReviewList({ review }) {
                   {marksText(r.awarded, r.marks)} marks
                   {r.codeRun && ` · ${r.codeRun.passed} of ${r.codeRun.total} tests passed`}
                 </p>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
-                  <span className="font-semibold text-slate-700">Your answer: </span>
-                  {r.yourAnswer || <em className="text-slate-400">none</em>}
-                </p>
+                {r.type === "coding" && r.yourAnswer ? (
+                  <div className="mt-2 text-sm text-slate-600">
+                    <p className="mb-1 font-semibold text-slate-700">Your answer:</p>
+                    <CodeBlock code={r.yourAnswer} language={r.language} />
+                  </div>
+                ) : (
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                    <span className="font-semibold text-slate-700">Your answer: </span>
+                    {r.yourAnswer || <em className="text-slate-400">none</em>}
+                  </p>
+                )}
                 {r.correctAnswer && r.status !== "correct" && (
                   <p className="mt-1 whitespace-pre-wrap text-sm text-emerald-700">
                     <span className="font-semibold">{r.auto ? "Correct answer: " : "Model answer: "}</span>

@@ -19,6 +19,8 @@
  * admin removing it) can't silently change what a student already got.
  */
 
+const codeLanguages = require("../utils/codeLanguages");
+
 const AUTO_TYPES = new Set(["mcq", "msq"]);
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -208,6 +210,7 @@ function statusOf(entry) {
  */
 function buildReview({ perQuestion, questions, answers = [], includeAnswers }) {
   const given = new Map(answers.map((a) => [a.questionId, a.answer]));
+  const languageOf = new Map(answers.filter((a) => a.language).map((a) => [a.questionId, a.language]));
   const live = new Map(questions.map((q) => [q._id, q]));
 
   return perQuestion.map((entry, i) => {
@@ -221,7 +224,8 @@ function buildReview({ perQuestion, questions, answers = [], includeAnswers }) {
       options: Array.isArray(q.options) ? q.options : [],
       marks: entry.marks,
       auto: entry.auto,
-      yourAnswer: norm(given.get(entry.questionId)),
+      yourAnswer: entry.type === "coding" ? String(given.get(entry.questionId) || "").replace(/\s+$/, "") : norm(given.get(entry.questionId)),
+      language: entry.type === "coding" ? codeLanguages.languageOrDefault(languageOf.get(entry.questionId)) : undefined,
       status: statusOf(entry),
       awarded: entry.awarded,
       codeRun: entry.codeRun || null,

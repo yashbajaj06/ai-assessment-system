@@ -8,6 +8,7 @@ import CaptchaField from "../components/CaptchaField";
 import PasswordInput from "../components/PasswordInput";
 import GoogleButton from "../components/GoogleButton";
 import { safeNext, signupPath } from "../utils/redirect";
+import { homePath } from "../utils/roles";
 
 export default function Login() {
   const [form, setForm] = useState({ email: "", password: "" });
@@ -20,7 +21,7 @@ export default function Login() {
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"), "");
 
-  const where = (u) => next || (u.role === "admin" ? "/admin" : "/");
+  const where = (u) => next || homePath(u.role);
 
   // Someone who is already logged in has no use for this page.
   if (user) return <Navigate to={where(user)} replace />;

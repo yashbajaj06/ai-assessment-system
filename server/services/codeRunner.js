@@ -14,8 +14,14 @@
  *
  * The program reads its input from the `input` variable (the whole input as
  * a string) or from standard input, and prints its answer with console.log.
+ *
+ * Other languages (Python, Java, C++, ...) are run by a Judge0 server when one
+ * is configured (see judge0.js). `execute` picks the right place; everything
+ * below it - tests, examples, a free "Run" - works for every language.
  */
 const { spawn } = require("child_process");
+const judge0 = require("./judge0");
+const { languageOrDefault, labelOf, LANGUAGES } = require("../utils/codeLanguages");
 
 const MAX_TESTS = 20;
 const MAX_FIELD = 2000;
@@ -83,12 +89,18 @@ function childEnv() {
   return env;
 }
 
-// "SyntaxError: Unexpected identifier 'is'" out of node's stderr, or "".
-function errorLine(stderr) {
-  const line = String(stderr)
+// The error a student's program printed, tidied for display: no file paths, no
+// lines from inside Node itself, no version banner, and capped in length.
+function cleanStderr(stderr) {
+  const lines = String(stderr)
     .split(/\r?\n/)
-    .find((l) => /^[A-Za-z]*Error\b/.test(l.trim()));
-  return line ? line.trim().replace(/\/[^\s:)]+/g, "").slice(0, 200) : "";
+    .filter((l) => !/node:internal|\[eval\]-wrapper|^Node\.js v\d/.test(l.trim()))
+    // The program starts one line after the first line of the student's code
+    // (a line of setup comes first), so line numbers are shifted back by one.
+    .map((l) => l.replace(/\[eval\]:(\d+)(?::(\d+))?/g, (_, n, c) => `line ${Math.max(1, Number(n) - 1)}${c ? `, column ${c}` : ""}`))
+    .map((l) => l.replace(/\/[^\s:)]+/g, ""))
+    .map((l) => l.replace(/\s+$/, ""));
+  return lines.join("\n").trim().slice(0, 1500);
 }
 
 // Resolves { ok, stdout } or { ok:false, reason: "timeout" | "error" | "output" }.
@@ -138,7 +150,7 @@ function runOnce(code, input, timeLimitMs = TIME_LIMIT_MS) {
       if (timedOut) return finish({ ok: false, reason: "timeout" });
       if (tooMuch) return finish({ ok: false, reason: "output" });
       if (exitCode === 0) return finish({ ok: true, stdout });
-      const message = errorLine(stderr);
+      const message = cleanStderr(stderr);
       finish(message ? { ok: false, reason: "error", message } : { ok: false, reason: "error" });
     });
     child.stdin.on("error", () => {}); // the program may exit without reading its input
@@ -159,65 +171,111 @@ function isAvailable() {
   return availability;
 }
 
+// ---------- picking where code runs ----------
+// JavaScript runs in the local sandbox when this Node supports it; every other
+// language (and JavaScript too, if the local sandbox can't start) goes to Judge0.
+async function execute(code, language, input, timeLimitMs = TIME_LIMIT_MS, deadline = Infinity) {
+  const lang = languageOrDefault(language);
+  if (lang === "javascript" && (await isAvailable())) {
+    const release = await slot();
+    try {
+      if (Date.now() >= deadline) return { ok: false, reason: "outoftime" };
+      return await runOnce(code, input, Math.min(timeLimitMs, Math.max(100, deadline - Date.now())));
+    } finally {
+      release();
+    }
+  }
+  if (await judge0.supports(lang)) {
+    return judge0.run({ code, language: lang, stdin: input, timeLimitMs, deadline });
+  }
+  return { ok: false, reason: "unavailable", message: `${labelOf(lang)} can't be run on this server.` };
+}
+
+// Our language ids that can be run right now, in the editor's order.
+async function runnableLanguages() {
+  const set = new Set(await judge0.supportedLanguages());
+  if (await isAvailable()) set.add("javascript");
+  return LANGUAGES.map((l) => l.id).filter((id) => set.has(id));
+}
+async function canRun(language) {
+  return (await runnableLanguages()).includes(languageOrDefault(language));
+}
+
+// Runs the first test alone: if the code doesn't even compile, the other tests
+// are skipped instead of compiling the same broken code again and again.
+async function runAll(code, language, tests, timeLimitMs, deadline) {
+  const first = await execute(code, language, tests[0].input, timeLimitMs, deadline);
+  if (first.reason === "compile") return tests.map(() => first);
+  const rest = await Promise.all(tests.slice(1).map((t) => execute(code, language, t.input, timeLimitMs, deadline)));
+  return [first, ...rest];
+}
+const couldNotRun = (rs) => rs.some((r) => r.reason === "unavailable" || r.reason === "outoftime");
+
 /**
  * Runs `code` on every test case.
  * @returns {{passed:number,total:number}|{error:string}}  error means "couldn't
  * run it" (not a wrong answer), so the caller should leave it for a teacher.
  */
-async function runTests(code, testCases, { timeLimitMs = TIME_LIMIT_MS, deadline = Infinity } = {}) {
+async function runTests(code, testCases, { timeLimitMs = TIME_LIMIT_MS, deadline = Infinity, language } = {}) {
   const tests = cleanTestCases(testCases);
   if (tests.length === 0) return { error: "no test cases" };
-  if (!(await isAvailable())) return { error: "sandbox unavailable" };
+  if (!(await canRun(language))) return { error: "sandbox unavailable" };
+  if (Date.now() >= deadline) return { error: "out of time" };
 
-  let passed = 0;
-  for (const t of tests) {
-    // A shared time budget (several coding questions in one submission) so a
-    // submit can't hold the request open for minutes.
-    if (Date.now() >= deadline) return { error: "out of time" };
-    const release = await slot();
-    let result;
-    try {
-      result = await runOnce(code, t.input, Math.min(timeLimitMs, Math.max(100, deadline - Date.now())));
-    } finally {
-      release();
-    }
-    if (result.ok && sameOutput(result.stdout, t.expectedOutput)) passed += 1;
-  }
+  const results = await runAll(code, language, tests, timeLimitMs, deadline);
+  if (couldNotRun(results)) return { error: "sandbox unavailable" };
+  const passed = results.filter((r, i) => r.ok && sameOutput(r.stdout, tests[i].expectedOutput)).length;
   return { passed, total: tests.length };
 }
 
 /**
- * "Run my code": runs the code on the given (visible) tests and says what
- * happened on each. Never marks anything.
+ * "Run on examples": runs the code on the given (visible) tests and says what
+ * happened on each, including the compile or runtime error. Never marks anything.
  * @returns {{ results: {input,expectedOutput,passed,actual,reason?,message?}[] } | { error: string }}
  */
-async function runExamples(code, testCases, { timeLimitMs = TIME_LIMIT_MS, deadline = Infinity } = {}) {
+async function runExamples(code, testCases, { timeLimitMs = TIME_LIMIT_MS, deadline = Infinity, language } = {}) {
   const tests = cleanTestCases(testCases);
   if (tests.length === 0) return { error: "no test cases" };
-  if (!(await isAvailable())) return { error: "sandbox unavailable" };
+  if (!(await canRun(language))) return { error: "sandbox unavailable" };
 
-  const results = [];
-  for (const t of tests) {
-    if (Date.now() >= deadline) {
-      results.push({ input: t.input, expectedOutput: t.expectedOutput, passed: false, actual: "", reason: "timeout" });
-      continue;
-    }
-    const release = await slot();
-    let r;
-    try {
-      r = await runOnce(code, t.input, Math.min(timeLimitMs, Math.max(100, deadline - Date.now())));
-    } finally {
-      release();
-    }
+  const raw = await runAll(code, language, tests, timeLimitMs, deadline);
+  if (raw.some((r) => r.reason === "unavailable")) return { error: "sandbox unavailable" };
+  const results = tests.map((t, i) => {
+    const r = raw[i];
+    if (r.reason === "outoftime") return { input: t.input, expectedOutput: t.expectedOutput, passed: false, actual: "", reason: "timeout" };
     const row = { input: t.input, expectedOutput: t.expectedOutput, passed: r.ok && sameOutput(r.stdout, t.expectedOutput), actual: r.ok ? r.stdout.slice(0, 1000) : "" };
     if (!r.ok) {
       row.reason = r.reason;
       if (r.message) row.message = r.message;
     }
-    results.push(row);
-  }
+    return row;
+  });
   return { results };
 }
 
+/**
+ * A free "Run" with the student's own input: shows the program's output or its
+ * compile / runtime error. Never marks anything.
+ * @returns {{ ok, stdout, reason?, message? } | { error: string }}
+ */
+async function runCustom(code, input, { timeLimitMs = TIME_LIMIT_MS, deadline = Infinity, language } = {}) {
+  if (!(await canRun(language))) return { error: "sandbox unavailable" };
+  const r = await execute(code, language, String(input || "").slice(0, MAX_FIELD), timeLimitMs, deadline);
+  if (r.reason === "unavailable" || r.reason === "outoftime") return { error: "sandbox unavailable", message: r.message };
+  return { ok: !!r.ok, stdout: r.ok ? String(r.stdout).slice(0, 4000) : String(r.stdout || "").slice(0, 4000), reason: r.reason, message: r.message };
+}
+
 module.exports = {
-  runExamples, cleanTestCases, normalizeOutput, sameOutput, runOnce, runTests, isAvailable, MAX_TESTS };
+  runExamples,
+  runCustom,
+  execute,
+  canRun,
+  runnableLanguages,
+  cleanTestCases,
+  normalizeOutput,
+  sameOutput,
+  runOnce,
+  runTests,
+  isAvailable,
+  MAX_TESTS,
+};

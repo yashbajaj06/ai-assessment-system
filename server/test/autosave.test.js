@@ -256,13 +256,14 @@ test("run my code shows each visible example, passing or failing, and never the 
   }
 });
 
-test("run my code explains a crash in one line and survives a loop", async () => {
+test("run my code shows the error with its line and survives a loop", async () => {
   const { slug } = await setup();
   const { token, code } = await started(slug);
   const syntax = await run(slug, { attemptToken: token, questionId: code, code: "this is not js" });
   assert.equal(syntax.status, 200);
   assert.equal(syntax.body.results[0].reason, "error");
-  assert.match(syntax.body.results[0].message, /^SyntaxError/);
+  assert.match(syntax.body.results[0].message, /SyntaxError/);
+  assert.match(syntax.body.results[0].message, /line 1/, "tells the student which line");
   assert.equal(JSON.stringify(syntax.body).includes("node:internal"), false, "no stack traces");
 
   const loop = await run(slug, { attemptToken: token, questionId: code, code: 'if (input.trim() === "2") { while (true) {} } console.log(Number(input) * 2)' });

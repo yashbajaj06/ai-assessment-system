@@ -29,7 +29,7 @@
  */
 const { nanoid } = require("nanoid");
 
-const COLLECTIONS = ["users", "assessments", "questions", "moderationLogs", "settings"];
+const COLLECTIONS = ["users", "assessments", "questions", "moderationLogs", "settings", "batches", "meta"];
 const FLUSH_DELAY_MS = 50;
 const RETRY_DELAY_MS = 2000;
 

@@ -854,3 +854,201 @@ test("saving keeps cleaned test cases only on coding questions", async () => {
   assert.deepEqual(c.testCases, [{ input: "1", expectedOutput: "2", hidden: false }]);
   assert.deepEqual(s.testCases, []);
 });
+
+// ---------- code editor: the language a coding answer was written in ----------
+test("coding language: JavaScript is run and marked, the language is kept with the answer", async () => {
+  const ctx = await codeSetup();
+  const { res } = await takeCode(ctx.slug, DOUBLE);
+  assert.equal(res.status, 200);
+  const v = await seen(ctx, res);
+  assert.equal(v.score, 8);
+  assert.equal(v.review.find((r) => r.type === "coding").language, "javascript"); // no language sent = the old default
+});
+
+test("coding language: code in another language is stored with its language and never run on the server", async () => {
+  const ctx = await codeSetup();
+  const { res } = await take(ctx.slug, (id) => [
+    { questionId: id("Double the number"), answer: "n = int(input())\nprint(n * 2)", language: "python" },
+    { questionId: id("Pick B"), answer: "B" },
+  ]);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const v = await seen(ctx, res);
+  const row = v.review.find((r) => r.type === "coding");
+  assert.equal(row.language, "python");
+  assert.equal(row.yourAnswer, "n = int(input())\nprint(n * 2)"); // indentation survives
+  assert.equal(row.codeRun, null); // not run
+  assert.equal(row.status, "pending"); // waits for the AI marker / teacher
+  assert.equal(v.pendingCount, 1);
+  assert.equal(v.score, 2); // only the MCQ so far
+});
+
+test("coding language: an unknown language is ignored, and a language on a non-coding answer is dropped", async () => {
+  const ctx = await codeSetup();
+  const { res } = await take(ctx.slug, (id) => [
+    { questionId: id("Double the number"), answer: DOUBLE, language: "brainfudge" },
+    { questionId: id("Pick B"), answer: "B", language: "python" },
+  ]);
+  assert.equal(res.status, 200);
+  const v = await seen(ctx, res);
+  assert.equal(v.review.find((r) => r.type === "coding").language, "javascript");
+  assert.equal(v.score, 8); // fell back to JavaScript, so it still ran
+  assert.equal(v.review.find((r) => r.type === "mcq").language, undefined);
+});
+
+test("coding language: the draft keeps the chosen language so a refresh restores it", async () => {
+  const ctx = await codeSetup();
+  const s = await start(ctx.slug);
+  const codeId = qid(s, "Double the number");
+  const put = await request(app)
+    .put(`/api/assessments/shared/${ctx.slug}/draft`)
+    .send({ attemptToken: s.body.attemptToken, answers: [{ questionId: codeId, answer: "print(1)", language: "python" }] });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const again = await start(ctx.slug, { resumeToken: s.body.attemptToken });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.draft.answers[codeId], "print(1)");
+  assert.equal(again.body.draft.languages[codeId], "python");
+});
+
+test("coding language: 'Run on examples' refuses a language that this server can't run", async () => {
+  const ctx = await codeSetup();
+  const s = await start(ctx.slug);
+  const codeId = qid(s, "Double the number");
+  const py = await request(app)
+    .post(`/api/assessments/shared/${ctx.slug}/run-code`)
+    .send({ attemptToken: s.body.attemptToken, questionId: codeId, code: "print(1)", language: "python" });
+  assert.equal(py.status, 400);
+  assert.match(py.body.message, /Python/); // no Judge0 set up on this server
+  const js = await request(app)
+    .post(`/api/assessments/shared/${ctx.slug}/run-code`)
+    .send({ attemptToken: s.body.attemptToken, questionId: codeId, code: DOUBLE, language: "javascript" });
+  assert.equal(js.status, 200, JSON.stringify(js.body));
+  assert.equal(js.body.passed, 2);
+});
+
+
+// ---------- every language runs through a Judge0 server ----------
+const { startMockJudge0 } = require("./mockJudge0");
+const judge0 = require("../services/judge0");
+
+async function withJudge(fn) {
+  const mock = await startMockJudge0();
+  const before = process.env.JUDGE0_URL;
+  process.env.JUDGE0_URL = mock.url;
+  judge0.reset();
+  try {
+    await fn(mock);
+  } finally {
+    if (before === undefined) delete process.env.JUDGE0_URL;
+    else process.env.JUDGE0_URL = before;
+    judge0.reset();
+    await mock.stop();
+  }
+}
+const runCodeReq = (slug, body) => request(app).post(`/api/assessments/shared/${slug}/run-code`).send(body);
+
+test("judge0 attempt: start tells the page which languages can be run", async () => {
+  await withJudge(async () => {
+    const { slug } = await codeSetup();
+    const s = await start(slug);
+    assert.ok(s.body.assessment.runLanguages.includes("javascript"));
+    assert.ok(s.body.assessment.runLanguages.includes("python"));
+    assert.ok(s.body.assessment.runLanguages.includes("java"));
+    assert.equal(s.body.assessment.runLanguages.includes("swift"), false);
+  });
+});
+
+test("judge0 attempt: a Python answer is run on every test and marked automatically", async () => {
+  await withJudge(async () => {
+    const ctx = await codeSetup();
+    const { res } = await take(ctx.slug, (id) => [
+      { questionId: id("Double the number"), answer: "n = int(input())\nprint(n * 2)", language: "python" },
+      { questionId: id("Pick B"), answer: "B" },
+    ]);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const v = await seen(ctx, res);
+    const row = v.review.find((r) => r.type === "coding");
+    assert.equal(row.language, "python");
+    assert.deepEqual(row.codeRun, { passed: 3, total: 3 });
+    assert.equal(row.awarded, 6);
+    assert.equal(v.pendingCount, 0);
+    assert.equal(v.score, 8);
+  });
+});
+
+test("judge0 attempt: Java that doesn't compile scores zero on the tests and says so", async () => {
+  await withJudge(async (mock) => {
+    const ctx = await codeSetup();
+    const { res } = await take(ctx.slug, (id) => [
+      { questionId: id("Double the number"), answer: "COMPILE_ERR", language: "java" },
+      { questionId: id("Pick B"), answer: "B" },
+    ]);
+    const v = await seen(ctx, res);
+    const row = v.review.find((r) => r.type === "coding");
+    assert.deepEqual(row.codeRun, { passed: 0, total: 3 });
+    assert.equal(row.awarded, 0);
+    assert.equal(mock.seen.bodies.length, 1, "compiled once, not once per test");
+  });
+});
+
+test("judge0 attempt: if the code runner is down, a Python answer waits for the teacher instead of failing", async () => {
+  const ctx = await codeSetup();
+  const before = process.env.JUDGE0_URL;
+  process.env.JUDGE0_URL = "http://127.0.0.1:1";
+  judge0.reset();
+  try {
+    const { res } = await take(ctx.slug, (id) => [
+      { questionId: id("Double the number"), answer: "print(1)", language: "python" },
+      { questionId: id("Pick B"), answer: "B" },
+    ]);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const v = await seen(ctx, res);
+    assert.equal(v.review.find((r) => r.type === "coding").status, "pending");
+    assert.equal(v.pendingCount, 1);
+  } finally {
+    if (before === undefined) delete process.env.JUDGE0_URL;
+    else process.env.JUDGE0_URL = before;
+    judge0.reset();
+  }
+});
+
+test("judge0 attempt: 'Run on examples' and a free 'Run' show output and errors for any language", async () => {
+  await withJudge(async () => {
+    const { slug } = await codeSetup();
+    const s = await start(slug);
+    const codeId = qid(s, "Double the number");
+    const token = s.body.attemptToken;
+
+    const ex = await runCodeReq(slug, { attemptToken: token, questionId: codeId, code: "print(int(input())*2)", language: "python" });
+    assert.equal(ex.status, 200, JSON.stringify(ex.body));
+    assert.equal(ex.body.passed, 2);
+    assert.equal(ex.body.total, 2);
+
+    const broken = await runCodeReq(slug, { attemptToken: token, questionId: codeId, code: "COMPILE_ERR", language: "java" });
+    assert.equal(broken.status, 200);
+    assert.equal(broken.body.results[0].reason, "compile");
+    assert.match(broken.body.results[0].message, /expected/);
+
+    const free = await runCodeReq(slug, { attemptToken: token, questionId: codeId, code: "print(int(input())*2)", language: "python", custom: true, stdin: "50" });
+    assert.equal(free.status, 200, JSON.stringify(free.body));
+    assert.deepEqual({ custom: free.body.custom, ok: free.body.ok, stdout: free.body.stdout }, { custom: true, ok: true, stdout: "100\n" });
+
+    const crash = await runCodeReq(slug, { attemptToken: token, questionId: codeId, code: "RUNTIME_ERR", language: "python", custom: true, stdin: "" });
+    assert.equal(crash.body.ok, false);
+    assert.match(crash.body.message, /ZeroDivisionError/);
+
+    const swift = await runCodeReq(slug, { attemptToken: token, questionId: codeId, code: "print(1)", language: "swift", custom: true, stdin: "" });
+    assert.equal(swift.status, 400);
+    assert.match(swift.body.message, /Swift/);
+  });
+});
+
+test("judge0 attempt: a free Run in JavaScript works without any Judge0 and shows the error line", async () => {
+  const { slug } = await codeSetup();
+  const s = await start(slug);
+  const codeId = qid(s, "Double the number");
+  const r = await runCodeReq(slug, { attemptToken: s.body.attemptToken, questionId: codeId, code: "console.log(1);\nnull.x", language: "javascript", custom: true, stdin: "" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.ok, false);
+  assert.match(r.body.message, /TypeError/);
+  assert.match(r.body.message, /line 2/);
+});

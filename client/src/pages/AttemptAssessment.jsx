@@ -9,6 +9,8 @@ import { useAuth } from "../context/AuthContext";
 import { loginPath } from "../utils/redirect";
 import { getToken } from "../utils/session";
 import CodeRunPanel from "../components/CodeRunPanel";
+import CodeEditor from "../components/CodeEditor";
+import { DEFAULT_LANGUAGE, languageLabel } from "../utils/codeLanguages";
 
 function formatTime(totalSeconds) {
   const h = Math.floor(totalSeconds / 3600);
@@ -45,6 +47,44 @@ function writeSaved(slug, value) {
   }
 }
 
+// One coding question: the instructions, the code editor, and the Run buttons.
+function CodingAnswer({ q, slug, code, language, onCode, onLanguage, getToken, runLanguages }) {
+  const canRun = runLanguages.includes(language);
+  const hasExamples = q.autoRun && q.sampleTests.length > 0;
+  return (
+    <div>
+      <div className="mb-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+        <p className="mb-1 font-semibold text-slate-700">Write your solution in any language.</p>
+        {q.autoRun ? (
+          <p>
+            Pick your language below. Your program reads its input from standard input (in JavaScript it is also in the variable <code>input</code>) and prints
+            its answer. It is marked by running it on several tests, some hidden. Use <b>Run</b> to try it first and see any errors.
+          </p>
+        ) : (
+          <p>Pick your language below. Use <b>Run</b> to try your code and see any errors. It is checked after you submit.</p>
+        )}
+        {q.sampleTests.length > 0 && (
+          <div className="mt-2 space-y-1 font-mono">
+            {q.sampleTests.map((t, ti) => (
+              <p key={ti} className="whitespace-pre-wrap">
+                Example {ti + 1}: input <b>{t.input || "(empty)"}</b> &rarr; output <b>{t.expectedOutput}</b>
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+      <CodeEditor value={code} onChange={onCode} language={language} onLanguageChange={onLanguage} runLanguages={runLanguages} />
+      {canRun ? (
+        <CodeRunPanel slug={slug} questionId={q._id} getToken={getToken} code={code} language={language} hasExamples={hasExamples} />
+      ) : (
+        <p className="mt-2 text-xs text-amber-700">
+          {languageLabel(language)} can't be run here. {runLanguages.length > 0 ? "Pick another language to run your code, or submit and it will be checked afterwards." : "Submit and it will be checked afterwards."}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function AttemptAssessment() {
   const { slug } = useParams();
   const { user } = useAuth();
@@ -53,6 +93,7 @@ export default function AttemptAssessment() {
   const [gate, setGate] = useState({ name: "", email: "", code: "" });
   const [gateBusy, setGateBusy] = useState(false);
   const [answers, setAnswers] = useState({});
+  const [languages, setLanguages] = useState({}); // questionId -> language chosen in the code editor
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(null);
@@ -62,6 +103,7 @@ export default function AttemptAssessment() {
   const tokenRef = useRef(null);
   const deadlineRef = useRef(null);
   const answersRef = useRef(answers);
+  const languagesRef = useRef(languages);
   const gateRef = useRef(gate);
   const submittingRef = useRef(false);
   // Tab-switch tracking: how many times the student left the page, and for how long.
@@ -71,6 +113,7 @@ export default function AttemptAssessment() {
   const saveBusyRef = useRef(false);
   const stoppedRef = useRef(false); // the attempt is over (submitted or out of time) - stop saving
   answersRef.current = answers;
+  languagesRef.current = languages;
   gateRef.current = gate;
 
   const begin = useCallback(
@@ -88,17 +131,20 @@ export default function AttemptAssessment() {
       // device) and answers kept in this tab: whichever was saved last wins.
       const draft = res.data.draft;
       let restored = local && local.answers ? local.answers : {};
+      let restoredLanguages = local && local.languages ? local.languages : {};
       let away = local && local.away;
       lastSentRef.current = null;
       if (draft && (!local || (local.savedAt || 0) < draft.savedAt)) {
         restored = draft.answers || {};
+        restoredLanguages = draft.languages || {};
         away = { count: draft.tabSwitches || 0, seconds: draft.awaySeconds || 0 };
-        lastSentRef.current = JSON.stringify({ a: restored, c: away.count, s: away.seconds });
+        lastSentRef.current = JSON.stringify({ a: restored, l: restoredLanguages, c: away.count, s: away.seconds });
         if (!local && Object.keys(restored).length > 0) toast.success("Your saved answers were restored.");
       }
       if (away) awayRef.current = { count: away.count || 0, seconds: away.seconds || 0, since: null };
       stoppedRef.current = false;
       setAnswers(restored);
+      setLanguages(restoredLanguages);
       trackRef.current = !!res.data.assessment.trackTabSwitches;
       setAssessment(res.data.assessment);
     },
@@ -141,9 +187,10 @@ export default function AttemptAssessment() {
       token: tokenRef.current,
       gate,
       answers,
+      languages,
       away: { count: awayRef.current.count, seconds: awayRef.current.seconds },
     });
-  }, [slug, assessment, result, answers, gate]);
+  }, [slug, assessment, result, answers, languages, gate]);
 
   // Count each time the student leaves this tab, and how long they were gone.
   useEffect(() => {
@@ -162,6 +209,7 @@ export default function AttemptAssessment() {
         token: tokenRef.current,
         gate: gateRef.current,
         answers: answersRef.current,
+        languages: languagesRef.current,
         away: { count: a.count, seconds: a.seconds },
       });
     };
@@ -176,10 +224,16 @@ export default function AttemptAssessment() {
     async ({ keepalive = false } = {}) => {
       if (!tokenRef.current || stoppedRef.current || submittingRef.current) return;
       const a = awayRef.current;
+      const langs = languagesRef.current;
       const payloadAnswers = Object.entries(answersRef.current)
         .filter(([, v]) => typeof v === "string" && v !== "")
-        .map(([questionId, answer]) => ({ questionId, answer }));
-      const fingerprint = JSON.stringify({ a: Object.fromEntries(payloadAnswers.map((x) => [x.questionId, x.answer])), c: a.count, s: a.seconds });
+        .map(([questionId, answer]) => ({ questionId, answer, ...(langs[questionId] ? { language: langs[questionId] } : {}) }));
+      const fingerprint = JSON.stringify({
+        a: Object.fromEntries(payloadAnswers.map((x) => [x.questionId, x.answer])),
+        l: Object.fromEntries(payloadAnswers.filter((x) => x.language).map((x) => [x.questionId, x.language])),
+        c: a.count,
+        s: a.seconds,
+      });
       if (fingerprint === lastSentRef.current) return;
       if (payloadAnswers.length === 0 && a.count === 0 && lastSentRef.current === null) return; // nothing worth saving yet
 
@@ -229,7 +283,7 @@ export default function AttemptAssessment() {
     if (!assessment || result) return;
     const soon = setTimeout(() => saveDraft(), 3000);
     return () => clearTimeout(soon);
-  }, [assessment, result, answers, saveDraft]);
+  }, [assessment, result, answers, languages, saveDraft]);
 
   useEffect(() => {
     if (!assessment || result) return;
@@ -273,7 +327,11 @@ export default function AttemptAssessment() {
           attemptToken: tokenRef.current,
           tabSwitches: trackRef.current ? awayRef.current.count : undefined,
           awaySeconds: trackRef.current ? awayRef.current.seconds : undefined,
-          answers: Object.entries(answersRef.current).map(([questionId, answer]) => ({ questionId, answer })),
+          answers: Object.entries(answersRef.current).map(([questionId, answer]) => ({
+            questionId,
+            answer,
+            ...(languagesRef.current[questionId] ? { language: languagesRef.current[questionId] } : {}),
+          })),
         });
         writeSaved(slug, null);
         stoppedRef.current = true;
@@ -314,7 +372,7 @@ export default function AttemptAssessment() {
 
     return (
       <div className="mx-auto max-w-md px-6 py-20">
-        <ThreeDCard className="p-8">
+        <ThreeDCard flat className="p-8">
           <h1 className="section-title mb-1 text-center">{info.topic}</h1>
           <p className="mb-2 text-center text-sm text-slate-500">
             {info.totalQuestions} questions · {info.totalMarks} marks
@@ -345,7 +403,13 @@ export default function AttemptAssessment() {
             </p>
           )}
 
-          {!closed && !notStarted && (
+          {info.batchOnly && !user && (
+            <div className="mb-4 rounded-lg bg-brand-50 px-3 py-3 text-center text-sm text-brand-700">
+              This assessment is for a batch. <Link to={loginPath(`/attempt/${slug}`)} className="font-semibold underline">Log in with your candidate account</Link> to start.
+            </div>
+          )}
+
+          {!closed && !notStarted && !(info.batchOnly && !user) && (
             <form onSubmit={startAttempt} className="space-y-3">
               {user ? (
                 <p className="text-center text-xs text-slate-500">
@@ -435,7 +499,7 @@ export default function AttemptAssessment() {
 
       <div className="space-y-4">
         {assessment.questions.map((q, i) => (
-          <ThreeDCard key={q._id} className="p-5">
+          <ThreeDCard flat key={q._id} className="p-5">
             <div className="mb-3 flex items-start justify-between gap-3">
               <p className="font-medium text-slate-800">{i + 1}. {q.text}</p>
               <span className="shrink-0 text-xs text-slate-400">{q.marks} {q.marks === 1 ? "mark" : "marks"}</span>
@@ -482,37 +546,32 @@ export default function AttemptAssessment() {
               </div>
             ) : (
               <>
-                {q.type === "coding" && q.autoRun && (
-                  <div className="mb-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-                    <p className="mb-1 font-semibold text-slate-700">Write this in JavaScript.</p>
-                    <p>
-                      Your program gets its input in the variable <code>input</code> (a string) and prints the answer with{" "}
-                      <code>console.log</code>. It is marked by running it on several tests, some of them hidden.
-                    </p>
-                    {q.sampleTests.length > 0 && (
-                      <div className="mt-2 space-y-1 font-mono">
-                        {q.sampleTests.map((t, ti) => (
-                          <p key={ti} className="whitespace-pre-wrap">
-                            Example {ti + 1}: input <b>{t.input || "(empty)"}</b> &rarr; output <b>{t.expectedOutput}</b>
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-                <textarea
-                  placeholder={q.type === "coding" ? "Write your code here" : "Your answer"}
-                  className={`input-field ${q.type === "coding" ? "font-mono text-sm" : ""}`}
-                  rows={q.type === "coding" ? 8 : 4}
-                  spellCheck={q.type === "coding" ? false : undefined}
-                  value={answers[q._id] || ""}
-                  onChange={(e) => setAnswers({ ...answers, [q._id]: e.target.value })}
-                />
-                {q.type === "coding" && q.autoRun && q.sampleTests.length > 0 && (
-                  <CodeRunPanel slug={slug} questionId={q._id} getToken={() => tokenRef.current} code={answers[q._id] || ""} />
+                {q.type === "coding" ? (
+                  <CodingAnswer
+                    q={q}
+                    slug={slug}
+                    code={answers[q._id] || ""}
+                    language={languages[q._id] || DEFAULT_LANGUAGE}
+                    onCode={(v) => setAnswers((a) => ({ ...a, [q._id]: v }))}
+                    onLanguage={(l) => setLanguages((m) => ({ ...m, [q._id]: l }))}
+                    getToken={() => tokenRef.current}
+                    runLanguages={assessment.runLanguages || []}
+                  />
+                ) : (
+                  <textarea
+                    placeholder="Your answer"
+                    className="input-field"
+                    rows={4}
+                    value={answers[q._id] || ""}
+                    onChange={(e) => setAnswers({ ...answers, [q._id]: e.target.value })}
+                  />
                 )}
                 <p className="mt-1 text-xs text-slate-400">
-                  {q.autoRun ? "Marked automatically when you submit." : "Checked by your teacher after you submit."}
+                  {q.type === "coding"
+                    ? q.autoRun && (assessment.runLanguages || []).includes(languages[q._id] || DEFAULT_LANGUAGE)
+                      ? "Marked automatically when you submit."
+                      : "Checked after you submit."
+                    : "Checked by your teacher after you submit."}
                 </p>
               </>
             )}

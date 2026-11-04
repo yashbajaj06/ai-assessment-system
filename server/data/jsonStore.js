@@ -26,7 +26,7 @@ const { nanoid } = require("nanoid");
 // folder in tests) without touching code. Default is server/data-store.
 const { DATA_DIR, DATA_FILE } = require("./paths");
 
-const EMPTY_DB = { users: [], assessments: [], questions: [], moderationLogs: [], settings: [] };
+const EMPTY_DB = { users: [], assessments: [], questions: [], moderationLogs: [], settings: [], batches: [], meta: [] };
 
 function loadRaw() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });

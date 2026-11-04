@@ -6,6 +6,7 @@ const { generateRawToken, hashToken } = require("../utils/tokens");
 const captchaService = require("../services/captchaService");
 const emailService = require("../services/emailService");
 const googleAuth = require("../services/googleAuth");
+const { roleOf, isSuperAdminEmail } = require("../utils/roles");
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -13,8 +14,18 @@ const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function toPublicUser(user) {
-  const { _id, name, email, role, institute, isEmailVerified } = user;
-  return { id: _id, name, email, role, institute, isEmailVerified: !!isEmailVerified };
+  const { _id, name, email, institute, isEmailVerified } = user;
+  return { id: _id, name, email, role: roleOf(user), candidateId: user.candidateId || null, institute, isEmailVerified: !!isEmailVerified };
+}
+
+// New accounts are trainers; the Super Admin's address is the one exception.
+const newAccountRole = (email) => (isSuperAdminEmail(email) ? "super_admin" : "trainer");
+
+// If the Super Admin's account ever has another role (or was switched off), put it right.
+function keepSuperAdmin(user) {
+  if (!user || !isSuperAdminEmail(user.email)) return user;
+  if (user.role === "super_admin" && !user.isDisabled) return user;
+  return Users.update(user._id, { role: "super_admin", isDisabled: false }) || user;
 }
 
 function clientUrl() {
@@ -37,9 +48,9 @@ async function signup(req, res, next) {
     const validationError = isValidSignup({ name, email, password });
     if (validationError) return res.status(400).json({ message: validationError });
 
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = String(email).trim().toLowerCase();
     const existing = Users.findOne((u) => u.email === normalizedEmail);
-    if (existing) return res.status(409).json({ message: "An account with this email already exists." });
+    if (existing) return res.status(409).json({ message: "An account with this email already exists. Log in instead, or use \"Forgot password\" if you don't know the password." });
 
     const hashed = await bcrypt.hash(password, 10);
     const rawVerifyToken = generateRawToken();
@@ -48,7 +59,7 @@ async function signup(req, res, next) {
       email: normalizedEmail,
       password: hashed,
       institute: institute || "",
-      role: "user",
+      role: newAccountRole(normalizedEmail),
       isDisabled: false,
       freeGenerationsUsed: 0,
       tokenVersion: 0,
@@ -140,9 +151,10 @@ async function login(req, res, next) {
         lockUntil = noteGhostFailure(normalizedEmail).lockUntil || 0;
       }
       if (lockUntil) return res.status(423).json({ message: lockMessage(lockUntil) });
-      return res.status(401).json({ message: "Invalid email or password." });
+      return res.status(401).json({ message: "Invalid email or password. If someone else created this account for you, use \"Forgot password\" or ask them to set a new password." });
     }
 
+    user = keepSuperAdmin(user);
     // Only someone who knows the password is told the account is disabled.
     if (user.isDisabled) return res.status(403).json({ message: "This account has been disabled." });
 
@@ -191,6 +203,7 @@ async function googleLogin(req, res, next) {
 
     let user = Users.findOne((u) => u.email === profile.email);
     if (user) {
+      user = keepSuperAdmin(user);
       if (user.isDisabled) return res.status(403).json({ message: "This account has been disabled." });
       // An email already linked to a different Google account is not taken over.
       if (user.googleId && user.googleId !== profile.sub) {
@@ -204,7 +217,7 @@ async function googleLogin(req, res, next) {
         // Nobody knows this password; "Forgot password" can set a real one later.
         password: await bcrypt.hash(generateRawToken(), 10),
         institute: "",
-        role: "user",
+        role: newAccountRole(profile.email),
         isDisabled: false,
         freeGenerationsUsed: 0,
         tokenVersion: 0,
@@ -282,7 +295,7 @@ async function changePassword(req, res, next) {
 // find out which emails have accounts (a common enumeration vector).
 async function forgotPassword(req, res, next) {
   try {
-    const { email } = req.body;
+    const email = String((req.body && req.body.email) || "").trim();
     const generic = { message: "If an account exists for that email, a reset link has been sent." };
     if (!email) return res.status(400).json({ message: "Email is required." });
 

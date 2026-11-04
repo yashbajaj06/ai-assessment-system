@@ -1,9 +1,36 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
+// What each kind of account sees. A candidate gets two links and nothing else.
+function NavLinks({ user, isAdmin, isCandidate, linkClass, mobile }) {
+  if (isCandidate) {
+    return (
+      <>
+        <NavLink to="/my" className={linkClass}>Assessments</NavLink>
+        <NavLink to="/my-attempts" className={linkClass}>Result</NavLink>
+        {mobile && <NavLink to="/profile" className={linkClass}>Profile</NavLink>}
+      </>
+    );
+  }
+  return (
+    <>
+      <NavLink to="/generate" className={linkClass}>Generate</NavLink>
+      <NavLink to="/build" className={linkClass}>Build Your Own</NavLink>
+      {user && <NavLink to="/history" className={linkClass}>History</NavLink>}
+      {user && <NavLink to="/batches" className={linkClass}>Batches</NavLink>}
+      {user && <NavLink to="/candidates" className={linkClass}>{isAdmin ? "People" : "Candidates"}</NavLink>}
+      {user && <NavLink to="/my-attempts" className={linkClass}>My attempts</NavLink>}
+      {mobile && user && <NavLink to="/profile" className={linkClass}>Profile</NavLink>}
+      {isAdmin && <NavLink to="/admin" className={linkClass}>Admin</NavLink>}
+    </>
+  );
+}
+
 export default function Navbar() {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, isCandidate } = useAuth();
   const navigate = useNavigate();
+  // On an assessment link the only thing to do is solve the test: no app links, no sign-up.
+  const solving = useLocation().pathname.startsWith("/attempt/");
 
   const linkClass = ({ isActive }) =>
     `text-sm font-medium transition-colors ${isActive ? "text-brand-700" : "text-slate-500 hover:text-brand-600"}`;
@@ -18,12 +45,8 @@ export default function Navbar() {
           <span className="text-sm font-extrabold tracking-tight text-slate-800 sm:text-base">Assessment System</span>
         </Link>
 
-        <nav className="hidden items-center gap-6 md:flex">
-          <NavLink to="/generate" className={linkClass}>Generate</NavLink>
-          <NavLink to="/build" className={linkClass}>Build Your Own</NavLink>
-          {user && <NavLink to="/history" className={linkClass}>History</NavLink>}
-          {user && <NavLink to="/my-attempts" className={linkClass}>My attempts</NavLink>}
-          {isAdmin && <NavLink to="/admin" className={linkClass}>Admin</NavLink>}
+        <nav className={`${solving ? "hidden" : "hidden md:flex"} items-center gap-6`}>
+          <NavLinks user={user} isAdmin={isAdmin} isCandidate={isCandidate} linkClass={linkClass} />
         </nav>
 
         <div className="flex items-center gap-3">
@@ -45,20 +68,15 @@ export default function Navbar() {
           ) : (
             <>
               <Link to="/login" className="btn-secondary whitespace-nowrap !px-3 !py-2 sm:!px-4">Log in</Link>
-              <Link to="/signup" className="btn-primary whitespace-nowrap !px-3 !py-2 sm:!px-4">Sign up</Link>
+              {!solving && <Link to="/signup" className="btn-primary whitespace-nowrap !px-3 !py-2 sm:!px-4">Sign up</Link>}
             </>
           )}
         </div>
       </div>
 
       {/* On phones the links above are hidden, so they get their own scrollable row. */}
-      <nav className="flex items-center gap-5 overflow-x-auto whitespace-nowrap border-t border-slate-100 px-6 py-2 md:hidden" aria-label="Main">
-        <NavLink to="/generate" className={linkClass}>Generate</NavLink>
-        <NavLink to="/build" className={linkClass}>Build Your Own</NavLink>
-        {user && <NavLink to="/history" className={linkClass}>History</NavLink>}
-        {user && <NavLink to="/my-attempts" className={linkClass}>My attempts</NavLink>}
-        {user && <NavLink to="/profile" className={linkClass}>Profile</NavLink>}
-        {isAdmin && <NavLink to="/admin" className={linkClass}>Admin</NavLink>}
+      <nav className={`${solving ? "hidden" : "flex md:hidden"} items-center gap-5 overflow-x-auto whitespace-nowrap border-t border-slate-100 px-6 py-2`} aria-label="Main">
+        <NavLinks user={user} isAdmin={isAdmin} isCandidate={isCandidate} linkClass={linkClass} mobile />
       </nav>
     </header>
   );

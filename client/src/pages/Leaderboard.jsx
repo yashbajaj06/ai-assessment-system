@@ -30,7 +30,7 @@ export default function Leaderboard() {
       <h1 className="section-title mb-2">{data.topic}</h1>
       <p className="mb-8 text-sm text-slate-500">Top scorers on this assessment</p>
 
-      <ThreeDCard className="overflow-hidden p-0">
+      <ThreeDCard flat className="overflow-hidden p-0">
         {data.leaderboard.length === 0 ? (
           <p className="p-8 text-center text-slate-400">No attempts yet.</p>
         ) : (

@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
 
 const links = [
   { to: "/admin", label: "Overview", end: true },
@@ -9,11 +10,13 @@ const links = [
 ];
 
 export default function AdminDashboard() {
+  const { isSuperAdmin, user } = useAuth();
+  const shown = links.filter((l) => isSuperAdmin || l.to !== "/admin/settings");
   return (
     <div className="mx-auto max-w-7xl px-6 py-10">
-      <h1 className="section-title mb-6">Admin Dashboard</h1>
+      <h1 className="section-title mb-6">{isSuperAdmin ? "Super Admin" : "Admin"} Dashboard</h1>
       <div className="mb-8 flex gap-2 overflow-x-auto rounded-2xl bg-white/60 p-1.5 backdrop-blur">
-        {links.map((l) => (
+        {shown.map((l) => (
           <NavLink
             key={l.to}
             to={l.to}

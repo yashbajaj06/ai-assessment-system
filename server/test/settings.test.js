@@ -5,7 +5,7 @@ const { app, request, makeUser, auth, samplePayload } = require("./helpers");
 const settings = require("../services/settingsService");
 const { DATA_FILE } = require("../data/jsonStore");
 
-const admin = makeUser("admin");
+const admin = makeUser("super_admin");
 const normal = makeUser("user");
 
 const put = (body, who = admin) => request(app).put("/api/admin/settings").set(auth(who.token)).send(body);

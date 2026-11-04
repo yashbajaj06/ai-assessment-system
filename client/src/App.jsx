@@ -3,6 +3,9 @@ import { Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AdminRoute from "./components/AdminRoute";
+import TeacherRoute from "./components/TeacherRoute";
+import CandidateRoute from "./components/CandidateRoute";
+import SuperOnly from "./components/SuperOnly";
 import Loader from "./components/Loader";
 
 // Landing loads eagerly (first paint for most visitors). Everything else is
@@ -25,6 +28,10 @@ const AttemptResults = lazy(() => import("./pages/AttemptResults"));
 const MyAttempts = lazy(() => import("./pages/MyAttempts"));
 const Leaderboard = lazy(() => import("./pages/Leaderboard"));
 const Profile = lazy(() => import("./pages/Profile"));
+const MyAssessments = lazy(() => import("./pages/MyAssessments"));
+const Batches = lazy(() => import("./pages/Batches"));
+const BatchDetail = lazy(() => import("./pages/BatchDetail"));
+const Candidates = lazy(() => import("./pages/Candidates"));
 
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminStats = lazy(() => import("./pages/admin/AdminStats"));
@@ -39,31 +46,63 @@ export default function App() {
       <Navbar />
       <Suspense fallback={<Loader label="Loading..." />}>
         <Routes>
-          <Route path="/" element={<Landing />} />
+          <Route path="/" element={<TeacherRoute><Landing /></TeacherRoute>} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route path="/verify-email/:token" element={<VerifyEmail />} />
-          <Route path="/generate" element={<GenerateAssessment />} />
-          <Route path="/build" element={<BuildOwnAssessment />} />
-          <Route path="/preview" element={<Preview />} />
+          <Route path="/generate" element={<TeacherRoute><GenerateAssessment /></TeacherRoute>} />
+          <Route path="/build" element={<TeacherRoute><BuildOwnAssessment /></TeacherRoute>} />
+          <Route path="/preview" element={<TeacherRoute><Preview /></TeacherRoute>} />
           <Route path="/attempt/:slug" element={<AttemptAssessment />} />
           <Route path="/attempt/:slug/leaderboard" element={<Leaderboard />} />
           <Route
             path="/history"
             element={
-              <ProtectedRoute>
+              <TeacherRoute login>
                 <History />
-              </ProtectedRoute>
+              </TeacherRoute>
             }
           />
           <Route
             path="/history/:id/results"
             element={
-              <ProtectedRoute>
+              <TeacherRoute login>
                 <AttemptResults />
-              </ProtectedRoute>
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/my"
+            element={
+              <CandidateRoute>
+                <MyAssessments />
+              </CandidateRoute>
+            }
+          />
+          <Route
+            path="/batches"
+            element={
+              <TeacherRoute login>
+                <Batches />
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/batches/:id"
+            element={
+              <TeacherRoute login>
+                <BatchDetail />
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/candidates"
+            element={
+              <TeacherRoute login>
+                <Candidates />
+              </TeacherRoute>
             }
           />
           <Route
@@ -94,7 +133,7 @@ export default function App() {
             <Route path="users" element={<AdminUsers />} />
             <Route path="assessments" element={<AdminAssessments />} />
             <Route path="moderation" element={<AdminModeration />} />
-            <Route path="settings" element={<AdminSettings />} />
+            <Route path="settings" element={<SuperOnly><AdminSettings /></SuperOnly>} />
           </Route>
         </Routes>
       </Suspense>

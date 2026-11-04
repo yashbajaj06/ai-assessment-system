@@ -11,5 +11,8 @@ const Assessments = new Collection("assessments");
 const Questions = new Collection("questions");
 const ModerationLogs = new Collection("moderationLogs");
 const Settings = new Collection("settings");
+const Batches = new Collection("batches");
+// Small bookkeeping records (which one-time start-up tasks have already run).
+const Meta = new Collection("meta");
 
-module.exports = { Users, Assessments, Questions, ModerationLogs, Settings };
+module.exports = { Users, Assessments, Questions, ModerationLogs, Settings, Batches, Meta };

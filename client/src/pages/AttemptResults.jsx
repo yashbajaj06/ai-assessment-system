@@ -6,6 +6,7 @@ import ThreeDCard from "../components/ThreeDCard";
 import Loader from "../components/Loader";
 import QuestionAnalytics from "../components/QuestionAnalytics";
 import MarksheetButtons from "../components/MarksheetButtons";
+import CodeBlock from "../components/CodeBlock";
 import { marksText } from "../components/AttemptResult";
 import { saveBlob, blobErrorMessage, slugifyFilename } from "../utils/download";
 
@@ -19,11 +20,50 @@ const SORTS = {
 
 function Stat({ label, value }) {
   return (
-    <ThreeDCard className="p-4 text-center">
+    <ThreeDCard flat className="p-4 text-center">
       <p className="text-2xl font-extrabold text-brand-600">{value}</p>
       <p className="text-xs text-slate-500">{label}</p>
     </ThreeDCard>
   );
+}
+
+// What the AI has done on this paper, and what the teacher can do about it.
+function AiBanner({ ai, waiting, suggested, unfilled, finalized, onAsk, onUseAll }) {
+  if (finalized || !ai.enabled) return null;
+  if (ai.status === "queued" || ai.status === "running") {
+    return <p className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-700">{ai.status === "queued" ? "Waiting for the AI to mark the written answers..." : "The AI is reading the written answers..."}</p>;
+  }
+  if (suggested > 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-800">
+        <span>
+          The AI suggested marks for {suggested} written answer{suggested === 1 ? "" : "s"}. They are only suggestions: nothing counts until you save the marks and finalize.
+        </span>
+        {unfilled > 0 && (
+          <button type="button" onClick={onUseAll} className="btn-secondary !py-1 !px-3 text-xs">
+            Use all AI marks
+          </button>
+        )}
+        {ai.error && <span className="text-amber-700">{ai.error}</span>}
+        {ai.error && (
+          <button type="button" onClick={onAsk} className="font-semibold text-violet-700 hover:underline">
+            Ask the AI to mark
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (waiting > 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
+        <span>{ai.status === "failed" ? ai.error || "The AI couldn't mark this paper." : "The AI hasn't marked the written answers yet."}</span>
+        <button type="button" onClick={onAsk} className="btn-secondary !py-1 !px-3 text-xs">
+          Ask the AI to mark
+        </button>
+      </div>
+    );
+  }
+  return null;
 }
 
 // The teacher's view of one student's paper, with a mark box for each written answer.
@@ -49,6 +89,20 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
       .then((res) => show(res.data))
       .catch((err) => toast.error(err.friendlyMessage || "Could not load this attempt."));
   }, [assessmentId, attemptId, show]);
+
+  // While the AI is working, check back every few seconds. Only the AI's part is
+  // refreshed, so marks the teacher is typing are never overwritten.
+  const aiBusy = detail && (detail.ai.status === "queued" || detail.ai.status === "running");
+  useEffect(() => {
+    if (!aiBusy) return undefined;
+    const timer = setInterval(() => {
+      api
+        .get(`/assessments/${assessmentId}/attempts/${attemptId}`)
+        .then((res) => setDetail((d) => (d ? { ...d, ai: res.data.ai, questions: res.data.questions } : d)))
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [aiBusy, assessmentId, attemptId]);
 
   if (!detail) return <p className="p-4 text-sm text-slate-400">Loading...</p>;
 
@@ -90,6 +144,32 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
     }
   }
 
+  const suggested = detail.questions.filter((q) => q.aiSuggestion);
+  const unfilled = suggested.filter((q) => (marks[q.questionId] ?? "") === "");
+
+  // Puts the AI's marks into the boxes. Nothing is saved until the teacher presses Save marks.
+  function useSuggestion(q) {
+    setMarks((m) => ({ ...m, [q.questionId]: String(q.aiSuggestion.marks) }));
+  }
+  function useAllSuggestions() {
+    setMarks((m) => {
+      const next = { ...m };
+      suggested.forEach((q) => {
+        if ((next[q.questionId] ?? "") === "") next[q.questionId] = String(q.aiSuggestion.marks);
+      });
+      return next;
+    });
+  }
+
+  async function askAi() {
+    try {
+      await api.post(`/assessments/${assessmentId}/attempts/${attemptId}/ai-mark`);
+      setDetail((d) => ({ ...d, ai: { ...d.ai, status: "queued", error: "" } }));
+    } catch (err) {
+      toast.error(err.friendlyMessage || "Could not ask the AI.");
+    }
+  }
+
   // Saves any edited marks first, then publishes the result to the student.
   async function finalizeNow() {
     if (!(await save())) return;
@@ -108,6 +188,7 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
 
   return (
     <div className="space-y-3 bg-slate-50/70 p-4">
+      <AiBanner ai={detail.ai} waiting={waiting} suggested={suggested.length} unfilled={unfilled.length} finalized={finalized} onAsk={askAi} onUseAll={useAllSuggestions} />
       {detail.questions.map((q) => (
         <div key={q.questionId} className="rounded-lg border border-slate-100 bg-white p-3">
           <div className="flex items-start justify-between gap-3">
@@ -118,15 +199,35 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
               {q.overridden && <span className="ml-1 rounded-full bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-700">changed by you</span>}
             </span>
           </div>
-          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">
-            <span className="font-semibold">Answer: </span>
-            {q.yourAnswer || <em className="text-slate-400">none</em>}
-          </p>
+          {q.type === "coding" && q.yourAnswer ? (
+            <div className="mt-1 text-sm text-slate-600">
+              <p className="mb-1 font-semibold">Answer:</p>
+              <CodeBlock code={q.yourAnswer} language={q.language} />
+            </div>
+          ) : (
+            <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">
+              <span className="font-semibold">Answer: </span>
+              {q.yourAnswer || <em className="text-slate-400">none</em>}
+            </p>
+          )}
           {q.correctAnswer && (
             <p className="mt-1 whitespace-pre-wrap text-xs text-emerald-700">
               <span className="font-semibold">{q.auto ? "Correct: " : "Model answer: "}</span>
               {q.correctAnswer}
             </p>
+          )}
+          {q.aiSuggestion && (
+            <div className={`mt-2 rounded-lg border p-2 text-xs ${q.aiSuggestion.flagged ? "border-rose-200 bg-rose-50" : "border-violet-200 bg-violet-50"}`}>
+              <p className="font-semibold text-violet-800">
+                AI suggests {q.aiSuggestion.marks} / {q.marks}
+                <span className="ml-2 font-normal text-violet-500">a suggestion only, you decide</span>
+              </p>
+              {q.aiSuggestion.reason && <p className="mt-0.5 text-slate-600">{q.aiSuggestion.reason}</p>}
+              {q.aiSuggestion.flagged && <p className="mt-0.5 font-semibold text-rose-700">The answer seems to try to influence the marking. Read it carefully.</p>}
+              <button type="button" onClick={() => useSuggestion(q)} className="mt-1 font-semibold text-violet-700 hover:underline">
+                Use {q.aiSuggestion.marks}
+              </button>
+            </div>
           )}
           {q.yourAnswer && (
             <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
@@ -188,6 +289,14 @@ export default function AttemptResults() {
   }, [id]);
   useEffect(load, [load]);
 
+  // While the AI works through the class, refresh the list every few seconds.
+  const aiWorking = !!data && data.attempts.some((a) => a.aiStatus === "queued" || a.aiStatus === "running");
+  useEffect(() => {
+    if (!aiWorking) return undefined;
+    const timer = setInterval(load, 6000);
+    return () => clearInterval(timer);
+  }, [aiWorking, load]);
+
   const rows = useMemo(() => (data ? [...data.attempts].sort(SORTS[sort]) : []), [data, sort]);
 
   async function downloadCsv() {
@@ -224,6 +333,16 @@ export default function AttemptResults() {
     }
   }
 
+  async function askAiForAll() {
+    try {
+      const res = await api.post(`/assessments/${id}/attempts/ai-mark-all`);
+      toast.success(res.data.queued > 0 ? `The AI is marking ${res.data.queued} paper${res.data.queued === 1 ? "" : "s"}. Suggestions appear as they finish.` : "Those papers are already with the AI.");
+      load();
+    } catch (err) {
+      toast.error(err.friendlyMessage || "Could not ask the AI.");
+    }
+  }
+
   async function remove(a) {
     if (!window.confirm(`Delete ${a.respondentName}'s attempt? This can't be undone.`)) return;
     try {
@@ -255,6 +374,11 @@ export default function AttemptResults() {
               Finalize all ready ({ready})
             </button>
           )}
+          {data.aiEnabled && stats.awaitingReview > 0 && (
+            <button onClick={askAiForAll} className="btn-secondary text-sm">
+              Ask the AI to mark all ({stats.awaitingReview})
+            </button>
+          )}
           <button onClick={downloadCsv} disabled={stats.count === 0} className="btn-secondary text-sm">
             Download CSV
           </button>
@@ -276,9 +400,9 @@ export default function AttemptResults() {
       <QuestionAnalytics assessmentId={id} refreshKey={version} />
 
       {rows.length === 0 ? (
-        <ThreeDCard className="p-10 text-center text-slate-500">No one has submitted yet.</ThreeDCard>
+        <ThreeDCard flat className="p-10 text-center text-slate-500">No one has submitted yet.</ThreeDCard>
       ) : (
-        <ThreeDCard className="overflow-hidden p-0">
+        <ThreeDCard flat className="overflow-hidden p-0">
           <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3 text-xs text-slate-500">
             Sort by
             <select className="input-field !w-auto !py-1 text-xs" value={sort} onChange={(e) => setSort(e.target.value)}>
@@ -313,9 +437,13 @@ export default function AttemptResults() {
                       </td>
                       <td className="px-5 py-3">
                         {a.pendingCount > 0 ? (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                            {a.pendingCount} to grade
-                          </span>
+                          <>
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                              {a.pendingCount} to grade
+                            </span>
+                            {a.aiReady && <span className="ml-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">AI suggested</span>}
+                            {(a.aiStatus === "queued" || a.aiStatus === "running") && <span className="ml-1 text-xs text-violet-500">AI marking...</span>}
+                          </>
                         ) : a.finalized ? (
                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Final</span>
                         ) : (

@@ -14,17 +14,22 @@ const validator = require("validator");
 const { Assessments, Questions } = require("../models");
 const scoring = require("../services/attemptScoring");
 const attemptToken = require("../utils/attemptToken");
+const codeLanguages = require("../utils/codeLanguages");
 const codeRunner = require("../services/codeRunner");
 const draftStore = require("../services/draftStore");
+const aiMarker = require("../services/aiMarker");
 const emailService = require("../services/emailService");
 const { buildMarksheetPDF, marksheetFilename } = require("../services/marksheetService");
 const { toCsv, formatDuration } = require("../utils/csv");
 const { isFinal } = require("../utils/finalized");
+const batchAccess = require("../services/batchAccess");
+const { scheduleStatus } = require("../utils/schedule");
+const { isAdminOrAbove } = require("../utils/roles");
 
 const MAX_ANSWER_LENGTH = 10000;
 const MAX_TEST_RUNS = 40; // "Run my code" presses per attempt
-const TEST_RUN_BUDGET_MS = 10000;
-const CODE_RUN_BUDGET_MS = 20000; // all coding questions of one submission together
+const TEST_RUN_BUDGET_MS = 25000; // one "Run" press (a hosted code runner needs a few seconds to compile)
+const CODE_RUN_BUDGET_MS = 45000; // all coding questions of one submission together
 const MAX_NAME_LENGTH = 100;
 const SESSION_TTL_MS = 48 * 3600 * 1000;
 
@@ -37,12 +42,6 @@ function activeQuestions(assessment) {
     .filter((q) => q && !(q.moderation && q.moderation.status === "removed"));
 }
 
-function scheduleStatus(schedule) {
-  const now = new Date();
-  if (schedule && schedule.startsAt && now < new Date(schedule.startsAt)) return "not_started";
-  if (schedule && schedule.endsAt && now > new Date(schedule.endsAt)) return "closed";
-  return "open";
-}
 
 function shuffleArray(arr) {
   const a = [...arr];
@@ -56,7 +55,7 @@ function shuffleArray(arr) {
 // The owner can open their assessment's results; so can an admin, who looks
 // after the whole platform. Sharing settings stay with the owner (see makeShareable).
 const ownedAssessment = (req) =>
-  Assessments.findOne((a) => a._id === req.params.id && (a.user === req.user._id || req.user.role === "admin"));
+  Assessments.findOne((a) => a._id === req.params.id && (a.user === req.user._id || isAdminOrAbove(req.user)));
 const strictlyOwned = (req) => Assessments.findOne((a) => a._id === req.params.id && a.user === req.user._id);
 const sharedAssessment = (slug) => Assessments.findOne((a) => a.shareSlug === slug && a.isShareable);
 // Anti-cheating options. Counting tab switches is on unless the owner turns it
@@ -138,6 +137,11 @@ function summaryRow(assessment, attempt, questions) {
   };
 }
 
+// Owner-only (kept out of summaryRow, which students' own screens also use):
+// the AI has suggested marks the teacher hasn't looked at yet.
+const aiReadyOf = (attempt, pendingCount) =>
+  !!(attempt.aiMarking && attempt.aiMarking.suggestions && Object.keys(attempt.aiMarking.suggestions).length > 0 && pendingCount > 0);
+
 // ---------- 1. Sharing (owner) ----------
 // The owner can lock a link down any combination of ways:
 //  - a schedule window (startsAt / endsAt)
@@ -206,6 +210,7 @@ async function getShareInfo(req, res, next) {
       leaderboardEnabled: showLeaderboardOf(assessment),
       trackTabSwitches: trackTabSwitchesOf(assessment),
       shuffleQuestions: shuffleQuestionsOf(assessment),
+      batchOnly: batchAccess.isBatchOnly(assessment),
     });
   } catch (err) {
     next(err);
@@ -227,12 +232,17 @@ async function startAttempt(req, res, next) {
 
     const blocked = gateProblem(assessment, code);
     if (blocked) return res.status(blocked.status).json({ message: blocked.message });
+    const notYours = batchAccess.accessProblem(assessment, req.user);
+    if (notYours) return res.status(notYours.status).json({ message: notYours.message });
 
     const { email, user, error } = identityOf(req, respondentEmail);
     if (error) return res.status(400).json({ message: error });
 
     const security = assessment.security || {};
     const attempts = assessment.attempts || [];
+    if (batchAccess.limitedToOneAttempt(assessment, user) && alreadyAttempted(attempts, "", user)) {
+      return res.status(403).json({ message: "You have already submitted this assessment." });
+    }
     if (security.oneAttemptPerEmail) {
       if (!email) return res.status(400).json({ message: "An email is required for this assessment." });
       if (alreadyAttempted(attempts, email, user)) {
@@ -277,6 +287,7 @@ async function startAttempt(req, res, next) {
       const valid = new Set(questions.map((q) => q._id));
       draft = {
         answers: Object.fromEntries(saved.answers.filter((a) => valid.has(a.questionId)).map((a) => [a.questionId, a.answer])),
+        languages: Object.fromEntries(saved.answers.filter((a) => valid.has(a.questionId) && a.language).map((a) => [a.questionId, a.language])),
         tabSwitches: saved.tabSwitches || 0,
         awaySeconds: saved.awaySeconds || 0,
         savedAt: saved.savedAt,
@@ -305,6 +316,8 @@ async function startAttempt(req, res, next) {
         totalDurationMinutes: session.dur,
         negativeMarking: { enabled: !!neg.enabled, value: Number(neg.value) || 0 },
         trackTabSwitches: trackTabSwitchesOf(assessment),
+        // The languages that can be run right now (the rest are checked after submitting).
+        runLanguages: await codeRunner.runnableLanguages(),
         questions: (shuffleQuestionsOf(assessment) ? shuffleArray(questions) : questions).map((q) => ({
           _id: q._id,
           text: q.text,
@@ -329,14 +342,20 @@ async function startAttempt(req, res, next) {
 
 // Keeps only answers to real questions of this paper, as plain capped text.
 function cleanAnswers(raw, questions) {
-  const valid = new Set(questions.map((q) => q._id));
+  const byId = new Map(questions.map((q) => [q._id, q]));
+  const valid = new Set(byId.keys());
   const latest = new Map();
   for (const item of Array.isArray(raw) ? raw : []) {
     if (!item || typeof item.questionId !== "string" || !valid.has(item.questionId)) continue;
     if (typeof item.answer !== "string") continue;
-    latest.set(item.questionId, item.answer.slice(0, MAX_ANSWER_LENGTH));
+    const entry = { answer: item.answer.slice(0, MAX_ANSWER_LENGTH) };
+    // Only coding answers carry a language (from the editor's language list).
+    const q = byId.get(item.questionId);
+    const language = q && q.type === "coding" ? codeLanguages.cleanLanguage(item.language) : "";
+    if (language) entry.language = language;
+    latest.set(item.questionId, entry);
   }
-  return [...latest.entries()].map(([questionId, answer]) => ({ questionId, answer }));
+  return [...latest.entries()].map(([questionId, e]) => ({ questionId, answer: e.answer, ...(e.language ? { language: e.language } : {}) }));
 }
 
 // Whole numbers only, capped, so a tampered value can't be absurd.
@@ -349,13 +368,15 @@ function cleanCount(raw, max) {
 // couldn't be run gets no entry, so it is left for a teacher to grade.
 async function runCodeQuestions(questions, given) {
   const answerOf = new Map(given.map((a) => [a.questionId, a.answer]));
+  const languageOf = new Map(given.map((a) => [a.questionId, a.language]));
   const deadline = Date.now() + CODE_RUN_BUDGET_MS;
   const results = {};
   for (const q of questions) {
     if (q.type !== "coding") continue;
     const code = answerOf.get(q._id);
     if (!code || !code.trim()) continue;
-    const r = await codeRunner.runTests(code, q.testCases, { deadline });
+    // A language that can't be run here (no Judge0 set up) gets no entry, so AI and the teacher mark it.
+    const r = await codeRunner.runTests(code, q.testCases, { deadline, language: languageOf.get(q._id) });
     if (!r.error) results[q._id] = r;
   }
   return results;
@@ -371,9 +392,14 @@ async function submitAttempt(req, res, next) {
     // past the close time, or past the time limit, doesn't work.
     const blocked = gateProblem(assessment, code);
     if (blocked) return res.status(blocked.status).json({ message: blocked.message });
+    const notYours = batchAccess.accessProblem(assessment, req.user);
+    if (notYours) return res.status(notYours.status).json({ message: notYours.message });
 
     const { email, user, error } = identityOf(req, respondentEmail);
     if (error) return res.status(400).json({ message: error });
+    if (batchAccess.limitedToOneAttempt(assessment, user) && alreadyAttempted(assessment.attempts || [], "", user)) {
+      return res.status(403).json({ message: "You have already submitted this assessment." });
+    }
 
     const now = Date.now();
     const payload = attemptToken.verify(tokenText);
@@ -445,6 +471,10 @@ async function submitAttempt(req, res, next) {
 
     draftStore.remove(payload.sid);
 
+    // Written answers get an AI suggestion for the teacher, in the background.
+    // The student never waits for it and never sees it.
+    if (summary.pendingCount > 0) aiMarker.queueAttempt(assessment._id, attempt._id);
+
     // No marks, no review: the student only learns that the paper arrived.
     // The receipt code lets them look the result up once the teacher has finalized it.
     res.json({
@@ -466,6 +496,11 @@ function liveAttempt(req, res) {
   const assessment = sharedAssessment(req.params.slug);
   if (!assessment) {
     res.status(404).json({ message: "This link is invalid or no longer active." });
+    return null;
+  }
+  const notYours = batchAccess.accessProblem(assessment, req.user);
+  if (notYours) {
+    res.status(notYours.status).json({ message: notYours.message });
     return null;
   }
   const payload = attemptToken.verify((req.body || {}).attemptToken);
@@ -525,14 +560,22 @@ async function runCode(req, res, next) {
     const live = liveAttempt(req, res);
     if (!live) return;
     const { assessment, payload } = live;
-    const { questionId, code } = req.body || {};
+    const { questionId, code, language, custom, stdin } = req.body || {};
 
     if (typeof code !== "string" || code.trim() === "") return res.status(400).json({ message: "Write some code first." });
     if (code.length > MAX_ANSWER_LENGTH) return res.status(400).json({ message: "That code is too long to run." });
+    const lang = codeLanguages.languageOrDefault(language);
+    if (!(await codeRunner.canRun(lang))) {
+      return res.status(400).json({ message: `${codeLanguages.labelOf(lang)} can't be run on this server. You can still submit; your answer is checked afterwards.` });
+    }
     const question = activeQuestions(assessment).find((q) => q._id === questionId);
     if (!question || question.type !== "coding") return res.status(400).json({ message: "That isn't a coding question." });
-    const visible = codeRunner.cleanTestCases(question.testCases).filter((t) => !t.hidden);
-    if (visible.length === 0) return res.status(400).json({ message: "This question has no example tests to run." });
+    const isCustom = custom === true;
+    let visible = [];
+    if (!isCustom) {
+      visible = codeRunner.cleanTestCases(question.testCases).filter((t) => !t.hidden);
+      if (visible.length === 0) return res.status(400).json({ message: "This question has no example tests to run." });
+    }
 
     if (testRunning.has(payload.sid)) return res.status(429).json({ message: "Your code is already running. Wait for it to finish." });
     const used = testRuns.get(payload.sid) || { count: 0, last: 0 };
@@ -542,20 +585,26 @@ async function runCode(req, res, next) {
     testRuns.set(payload.sid, { count: used.count + 1, last: Date.now() });
 
     testRunning.add(payload.sid);
+    const deadline = Date.now() + TEST_RUN_BUDGET_MS;
+    const unavailable = { message: "Running code isn't available right now. You can still submit; your answer will be checked afterwards." };
     let out;
     try {
-      out = await codeRunner.runExamples(code, visible, { deadline: Date.now() + TEST_RUN_BUDGET_MS });
+      out = isCustom
+        ? await codeRunner.runCustom(code, typeof stdin === "string" ? stdin : "", { deadline, language: lang })
+        : await codeRunner.runExamples(code, visible, { deadline, language: lang });
     } finally {
       testRunning.delete(payload.sid);
     }
-    if (out.error) {
-      return res.status(503).json({ message: "Running code isn't available right now. You can still submit; your teacher will grade it." });
+    if (out.error) return res.status(503).json(unavailable);
+    const runsLeft = MAX_TEST_RUNS - (used.count + 1);
+    if (isCustom) {
+      return res.json({ custom: true, ok: out.ok, stdout: out.stdout, reason: out.reason, message: out.message, runsLeft });
     }
     res.json({
       results: out.results,
       passed: out.results.filter((r) => r.passed).length,
       total: out.results.length,
-      runsLeft: MAX_TEST_RUNS - (used.count + 1),
+      runsLeft,
     });
   } catch (err) {
     next(err);
@@ -646,7 +695,10 @@ async function listAttempts(req, res, next) {
 
     const questions = activeQuestions(assessment);
     const rows = (assessment.attempts || [])
-      .map((a) => summaryRow(assessment, a, questions))
+      .map((a) => {
+        const row = summaryRow(assessment, a, questions);
+        return { ...row, aiReady: aiReadyOf(a, row.pendingCount), aiStatus: aiInfo(a).status };
+      })
       .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
     const totalMarks = totalMarksOf(questions);
 
@@ -661,6 +713,7 @@ async function listAttempts(req, res, next) {
         negativeMarking: assessment.negativeMarking || { enabled: false, value: 0 },
       },
       stats: buildStats(rows, totalMarks),
+      aiEnabled: aiMarker.isEnabled(),
       attempts: rows,
     });
   } catch (err) {
@@ -668,11 +721,30 @@ async function listAttempts(req, res, next) {
   }
 }
 
+// What the teacher is told about the AI's marking of one attempt. A run that
+// has been "running" for minutes (the server restarted meanwhile) counts as failed.
+const AI_STALE_RUNNING_MS = 5 * 60 * 1000;
+const AI_STALE_QUEUED_MS = 30 * 60 * 1000; // a big class can wait a while in the queue
+function aiInfo(attempt) {
+  const m = attempt.aiMarking;
+  const enabled = aiMarker.isEnabled();
+  if (!m) return { enabled, status: "none", error: "" };
+  const stale =
+    (m.status === "running" && Date.now() - new Date(m.startedAt || 0).getTime() > AI_STALE_RUNNING_MS) ||
+    (m.status === "queued" && Date.now() - new Date(m.queuedAt || 0).getTime() > AI_STALE_QUEUED_MS);
+  return { enabled, status: stale ? "failed" : m.status, at: m.at || null, error: stale ? "The AI marking stopped. Press 'Ask the AI to mark' to try again." : m.error || "" };
+}
+
 function attemptDetail(assessment, attempt, questions) {
   const perQuestion = snapshotOf(assessment, attempt, questions);
+  const suggestions = (attempt.aiMarking && attempt.aiMarking.suggestions) || {};
   return {
     attempt: summaryRow(assessment, attempt, questions),
-    questions: scoring.buildReview({ perQuestion, questions, answers: attempt.answers || [], includeAnswers: true }),
+    ai: aiInfo(attempt),
+    questions: scoring
+      .buildReview({ perQuestion, questions, answers: attempt.answers || [], includeAnswers: true })
+      // A suggestion is shown only while the question still waits for the teacher.
+      .map((row) => (row.status === "pending" && suggestions[row.questionId] ? { ...row, aiSuggestion: suggestions[row.questionId] } : row)),
   };
 }
 
@@ -1082,6 +1154,40 @@ async function unfinalizeAttempt(req, res, next) {
 
 // Finalizes every attempt that is fully marked; the ones still waiting for a
 // written grade are left alone and counted.
+// POST: asks the AI to suggest marks for the written answers of one attempt.
+// Returns at once (202); the suggestions appear on the attempt a little later.
+async function aiMarkAttempt(req, res, next) {
+  try {
+    const assessment = ownedAssessment(req);
+    if (!assessment) return res.status(404).json({ message: "Assessment not found." });
+    const attempt = (assessment.attempts || []).find((a) => a._id === req.params.attemptId);
+    if (!attempt) return res.status(404).json({ message: "Attempt not found." });
+    if (!aiMarker.isEnabled()) return res.status(503).json({ message: "AI marking isn't available on this server (no AI key is set up)." });
+    if (!aiMarker.attemptsNeedingMarks({ attempts: [attempt] }).length) {
+      return res.status(400).json({ message: "There are no written answers waiting for marks on this attempt." });
+    }
+    const out = aiMarker.queueAttempt(assessment._id, attempt._id);
+    res.status(202).json({ status: out === "already" ? "running" : "queued" });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST: the same for every attempt of this assessment that still has unmarked written answers.
+async function aiMarkAll(req, res, next) {
+  try {
+    const assessment = ownedAssessment(req);
+    if (!assessment) return res.status(404).json({ message: "Assessment not found." });
+    if (!aiMarker.isEnabled()) return res.status(503).json({ message: "AI marking isn't available on this server (no AI key is set up)." });
+    const todo = aiMarker.attemptsNeedingMarks(assessment).filter((a) => !isFinal(a));
+    let queued = 0;
+    for (const a of todo) if (aiMarker.queueAttempt(assessment._id, a._id) === "queued") queued += 1;
+    res.status(202).json({ queued, waiting: todo.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function finalizeAll(req, res, next) {
   try {
     const assessment = ownedAssessment(req);
@@ -1157,8 +1263,12 @@ async function getSharedResult(req, res, next) {
 }
 
 module.exports = {
+  summaryRow,
+  activeQuestions,
   saveDraft,
   runCode,
+  aiMarkAttempt,
+  aiMarkAll,
   attemptOverview,
   getQuestionAnalytics,
   listMyAttempts,

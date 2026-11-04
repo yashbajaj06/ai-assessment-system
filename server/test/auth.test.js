@@ -71,7 +71,7 @@ test("a wrong password and an unknown email get exactly the same answer", async 
   assert.equal(real.status, 401);
   assert.equal(ghost.status, 401);
   assert.equal(real.body.message, ghost.body.message);
-  assert.equal(real.body.message, "Invalid email or password.");
+  assert.match(real.body.message, /^Invalid email or password\./);
 });
 
 test("the lock-out behaves identically for real and unknown emails", async () => {
@@ -108,7 +108,7 @@ test("a disabled account is only revealed to someone who knows the password", as
   const { email } = account({ isDisabled: true });
   const wrong = await login({ email, password: "nope" });
   assert.equal(wrong.status, 401);
-  assert.equal(wrong.body.message, "Invalid email or password.");
+  assert.match(wrong.body.message, /^Invalid email or password\./);
   const right = await login({ email, password: "correct horse 9" });
   assert.equal(right.status, 403);
 });
@@ -194,7 +194,7 @@ test("a new Google user gets a normal, verified 'user' account and can use the a
   const r = await withGoogle(p, () => post({ credential: "tok" }));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.user.email, p.email);
-  assert.equal(r.body.user.role, "user");
+  assert.equal(r.body.user.role, "trainer");
   assert.equal(r.body.user.isEmailVerified, true);
   assert.equal(r.body.user.name, "Gina Google");
   assert.equal((await request(app).get("/api/auth/me").set(auth(r.body.token))).status, 200);

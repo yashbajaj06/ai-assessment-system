@@ -102,7 +102,7 @@ export default function History() {
       </form>
 
       {assessments.length === 0 ? (
-        <ThreeDCard className="p-10 text-center text-slate-500">
+        <ThreeDCard flat className="p-10 text-center text-slate-500">
           No assessments found.{" "}
           <Link to="/generate" className="font-semibold text-brand-600">Generate your first one</Link>.
         </ThreeDCard>
@@ -110,7 +110,7 @@ export default function History() {
         <>
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {assessments.map((a) => (
-              <ThreeDCard key={a._id} className="p-5">
+              <ThreeDCard flat key={a._id} className="p-5">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="font-bold text-slate-800">{a.topic}</h3>
                   <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">

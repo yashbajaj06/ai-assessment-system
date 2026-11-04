@@ -3,8 +3,12 @@ const ctrl = require("../controllers/assessmentController");
 const attempts = require("../controllers/attemptController");
 const { attachUserIfPresent, requireAuth } = require("../middleware/authMiddleware");
 const { generationLimiter } = require("../middleware/rateLimiters");
+const { keepCandidatesOut } = require("../middleware/roleMiddleware");
 
 const router = express.Router();
+
+// A candidate (student) account can open assessments through the shared link and nothing else here.
+router.use(keepCandidatesOut(["/shared/"]));
 
 // Guests are allowed on generate/build/export (Section 4.2) - just attach user if present.
 // The two routes that actually call an AI provider get the tighter, cost-aware limiter.
@@ -41,6 +45,8 @@ router.post("/:id/attempts/:attemptId/marksheet/email", requireAuth, attempts.ow
 router.patch("/:id/attempts/:attemptId/grade", requireAuth, attempts.gradeAttemptManually);
 // Results stay hidden from students until the teacher finalizes them.
 router.post("/:id/attempts/finalize-all", requireAuth, attempts.finalizeAll);
+router.post("/:id/attempts/ai-mark-all", requireAuth, attempts.aiMarkAll);
+router.post("/:id/attempts/:attemptId/ai-mark", requireAuth, attempts.aiMarkAttempt);
 router.post("/:id/attempts/:attemptId/finalize", requireAuth, attempts.finalizeAttempt);
 router.post("/:id/attempts/:attemptId/unfinalize", requireAuth, attempts.unfinalizeAttempt);
 router.delete("/:id/attempts/:attemptId", requireAuth, attempts.deleteAttempt);
