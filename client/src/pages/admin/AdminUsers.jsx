@@ -157,7 +157,7 @@ export default function AdminUsers() {
             {users.map((u) => (
               <tr key={u._id} className="border-b border-slate-50 last:border-0">
                 <td className="px-5 py-3 font-medium text-slate-700">{u.name}</td>
-                <td className="px-5 py-3 text-slate-500">{u.email}</td>
+                <td className="px-5 py-3 text-slate-500">{u.releasedEmail ? `${u.releasedEmail} (released)` : u.email}</td>
                 <td className="px-5 py-3">
                   {isSuperAdmin && u._id !== me?.id && !u.released ? (
                     <select value={u.role} onChange={(e) => changeRole(u._id, e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs">

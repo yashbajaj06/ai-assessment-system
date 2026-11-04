@@ -185,3 +185,11 @@ Render's free plan blocks the SMTP ports, so Gmail SMTP won't work there. Use Br
 
 - Open a batch to see every member's status for each assessment given to it (not attempted, awaiting result, final) and download it as CSV.
 - When adding people, tick "Email each person their login" to send them their email, password and ID. It only works once email is set up (see Email above).
+
+## Locked out of the Super Admin account
+
+Add `SUPER_ADMIN_PASSWORD` on Render with the new password you want (8+ characters). When the server restarts, the Super Admin's password becomes that value (the account is created if it doesn't exist). Log in, then delete the variable.
+
+## Getting released accounts back
+
+The one-time account release only switches old accounts off and renames their emails; their data is untouched. To undo it, add `RESTORE_RELEASED_ACCOUNTS` = `true` on Render. At the next start every released account gets its email back and is switched on again (skipped if someone has signed up with that email since). Then delete the variable.

@@ -113,6 +113,22 @@ if (require.main === module) {
     } catch (err) {
       logger.error(`Start-up account tasks failed: ${err.message}`);
     }
+    try {
+      // Set RESTORE_RELEASED_ACCOUNTS=true on the server to undo the one-time account release.
+      if (String(process.env.RESTORE_RELEASED_ACCOUNTS || "").toLowerCase() === "true") {
+        const back = accounts.restoreAccounts();
+        logger.warn(`RESTORE_RELEASED_ACCOUNTS: restored ${back.restored} account(s)${back.skipped.length ? `, skipped ${back.skipped.length} whose email is already used again` : ""}. Remove that variable now.`);
+      }
+    } catch (err) {
+      logger.error(`Could not restore accounts: ${err.message}`);
+    }
+    try {
+      const pw = await accounts.applySuperAdminPassword();
+      if (pw === "too_short") logger.warn("SUPER_ADMIN_PASSWORD is shorter than 8 characters, so it was ignored.");
+      else if (pw) logger.warn(`SUPER_ADMIN_PASSWORD applied (${pw}). Remove that variable from the server settings now.`);
+    } catch (err) {
+      logger.error(`Could not apply SUPER_ADMIN_PASSWORD: ${err.message}`);
+    }
     const server = app.listen(PORT, () => logger.info(`Server running on http://localhost:${PORT}`));
 
     // Graceful shutdown - finish in-flight requests, then make sure every
