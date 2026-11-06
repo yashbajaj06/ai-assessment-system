@@ -47,10 +47,11 @@ function placeInBatch(actor, batchId, personId) {
   Batches.update(batch._id, { candidateIds: [...ids] });
 }
 
-function batchProblem(actor, batchId) {
+function batchProblem(actor, batchId, role) {
   if (!batchId) return null;
   const batch = Batches.findById(batchId);
   if (!batch || (roleOf(actor) === "trainer" && batch.trainerId !== actor._id)) return "Batch not found.";
+  if ((batch.memberRole || "candidate") !== role) return "That batch is for a different kind of people.";
   return null;
 }
 
@@ -59,8 +60,8 @@ async function createPerson(req, res, next) {
   try {
     const { name, email, role = "candidate", password, batchId } = req.body || {};
     if (!canCreate(req.user, role)) return res.status(403).json({ message: "You can't create that kind of account." });
-    const bad = batchProblem(req.user, batchId);
-    if (bad) return res.status(404).json({ message: bad });
+    const bad = batchProblem(req.user, batchId, role);
+    if (bad) return res.status(bad === "Batch not found." ? 404 : 400).json({ message: bad });
     const made = await accounts.createAccount({ name, email, password, role, createdBy: req.user._id });
     if (made.error) return res.status(400).json({ message: made.error });
     placeInBatch(req.user, batchId, made.user._id);
@@ -77,8 +78,8 @@ async function createPeople(req, res, next) {
     if (!canCreate(req.user, role)) return res.status(403).json({ message: "You can't create that kind of account." });
     if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ message: "Add at least one person." });
     if (rows.length > 200) return res.status(400).json({ message: "Add up to 200 people at a time." });
-    const bad = batchProblem(req.user, batchId);
-    if (bad) return res.status(404).json({ message: bad });
+    const bad = batchProblem(req.user, batchId, role);
+    if (bad) return res.status(bad === "Batch not found." ? 404 : 400).json({ message: bad });
     const results = [];
     for (const row of rows) {
       const made = await accounts.createAccount({ name: row && row.name, email: row && row.email, role, createdBy: req.user._id });

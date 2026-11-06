@@ -24,11 +24,11 @@ body {
 }
 
 .btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 px-5 py-2.5 text-sm font-semibold text-white shadow-soft transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-soft-lg active:translate-y-0;
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 px-5 py-2.5 text-sm font-semibold text-white shadow-soft transition-shadow duration-150 hover:shadow-soft-lg;
 }
 
 .btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-brand-200 bg-white px-5 py-2.5 text-sm font-semibold text-brand-700 shadow-sm transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-soft active:translate-y-0;
+  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-brand-200 bg-white px-5 py-2.5 text-sm font-semibold text-brand-700 shadow-sm transition-shadow duration-150 hover:shadow-soft;
 }
 
 .input-field {

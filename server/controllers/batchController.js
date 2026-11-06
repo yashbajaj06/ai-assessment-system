@@ -7,7 +7,7 @@ const { nanoid } = require("nanoid");
 const { Users, Batches, Assessments } = require("../models");
 const accounts = require("../services/accountService");
 const { roleOf, isAdminOrAbove } = require("../utils/roles");
-const { canManage } = require("../utils/permissions");
+const { canManage, rolesCreatableBy } = require("../utils/permissions");
 const { isFinal } = require("../utils/finalized");
 const { scheduleStatus } = require("../utils/schedule");
 const { toCsv } = require("../utils/csv");
@@ -28,6 +28,7 @@ function publicCandidate(u) {
     id: u._id,
     name: u.name,
     email: u.email,
+    role: roleOf(u),
     candidateId: u.candidateId || "",
     isDisabled: !!u.isDisabled,
     createdAt: u.createdAt,
@@ -45,6 +46,11 @@ function assessmentLine(assessment) {
   };
 }
 
+// What kind of people a batch holds. Older batches hold candidates.
+const memberRoleOf = (batch) => batch.memberRole || "candidate";
+// A person may start a batch of any role they can create, except Super Admins.
+const batchRolesFor = (user) => rolesCreatableBy(user).filter((r) => r !== "super_admin");
+
 function describe(batch, { full = false } = {}) {
   const trainer = Users.findById(batch.trainerId);
   const candidates = (batch.candidateIds || []).map((id) => Users.findById(id)).filter(Boolean);
@@ -52,6 +58,7 @@ function describe(batch, { full = false } = {}) {
   const base = {
     id: batch._id,
     name: batch.name,
+    memberRole: memberRoleOf(batch),
     description: batch.description || "",
     trainer: trainer ? { id: trainer._id, name: trainer.name } : null,
     candidateCount: candidates.length,
@@ -69,19 +76,22 @@ function cleanText(raw, max) {
 // GET /api/batches
 function listBatches(req, res) {
   const all = Batches.find((b) => mine(req.user, b)).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ batches: all.map((b) => describe(b)) });
+  res.json({ batchRoles: batchRolesFor(req.user), batches: all.map((b) => describe(b)) });
 }
 
 // POST /api/batches { name, description }
 function createBatch(req, res) {
   const name = cleanText(req.body && req.body.name, MAX_BATCH_NAME);
   if (!name) return res.status(400).json({ message: "Give the batch a name." });
+  const memberRole = (req.body && req.body.memberRole) || "candidate";
+  if (!batchRolesFor(req.user).includes(memberRole)) return res.status(403).json({ message: "You can't make a batch of that kind of people." });
   const duplicate = Batches.findOne((b) => b.trainerId === req.user._id && b.name.toLowerCase() === name.toLowerCase());
   if (duplicate) return res.status(409).json({ message: "You already have a batch with that name." });
   const batch = Batches.insert({
     name,
     description: cleanText(req.body.description, 300),
     trainerId: req.user._id,
+    memberRole,
     candidateIds: [],
     assessmentIds: [],
   });
@@ -115,9 +125,9 @@ function deleteBatch(req, res) {
 }
 
 // Candidates a person may put in a batch: their own, or any for an admin.
-const usableCandidate = (user, id) => {
+const usableCandidate = (user, id, batch) => {
   const c = Users.findById(id);
-  return c && canManage(user, c) ? c : null;
+  return c && canManage(user, c) && roleOf(c) === memberRoleOf(batch) ? c : null;
 };
 
 // POST /api/batches/:id/candidates { candidateIds: [...] }
@@ -128,7 +138,7 @@ function addCandidates(req, res) {
   const current = new Set(batch.candidateIds || []);
   let added = 0;
   for (const id of ids) {
-    if (current.has(id) || !usableCandidate(req.user, id)) continue;
+    if (current.has(id) || !usableCandidate(req.user, id, batch)) continue;
     if (current.size >= MAX_BATCH_SIZE) return res.status(400).json({ message: `A batch holds up to ${MAX_BATCH_SIZE} candidates.` });
     current.add(id);
     added += 1;

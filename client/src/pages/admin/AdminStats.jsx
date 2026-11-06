@@ -24,7 +24,6 @@ export default function AdminStats() {
           { label: "Total Users", value: stats.totalUsers },
           { label: "Assessments Generated", value: stats.totalAssessments },
           { label: "Questions in Bank", value: stats.totalQuestions },
-          { label: "Estimated AI Spend", value: `$${(stats.totalEstimatedAiCostUSD || 0).toFixed(2)}` },
           { label: "Student Attempts", value: stats.totalAttempts ?? 0 },
           { label: "Average Score", value: `${stats.averageScorePercentage ?? 0}%` },
           { label: "Waiting for Grading", value: stats.attemptsAwaitingReview ?? 0 },

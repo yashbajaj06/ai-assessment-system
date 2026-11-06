@@ -7,6 +7,7 @@ import Loader from "../components/Loader";
 import AddCandidates from "../components/AddCandidates";
 import CredentialsPanel from "../components/CredentialsPanel";
 import { saveBlob } from "../utils/download";
+import { ROLE_LABELS } from "../utils/roles";
 
 const STATUS = { open: "Open", not_started: "Not open yet", closed: "Closed" };
 
@@ -57,7 +58,9 @@ export default function BatchDetail() {
   if (!batch) return <Loader label="Loading batch..." />;
 
   const inBatch = new Set(batch.candidates.map((c) => c.id));
-  const available = everyone.filter((c) => !inBatch.has(c.id) && !c.isDisabled);
+  const kindRole = batch.memberRole || "candidate";
+  const kindWord = ROLE_LABELS[kindRole].toLowerCase();
+  const available = everyone.filter((c) => c.role === kindRole && !inBatch.has(c.id) && !c.isDisabled);
   const given = new Set(batch.assessments.map((a) => a.id));
   const unassigned = papers.filter((p) => !given.has(p._id));
 
@@ -67,7 +70,7 @@ export default function BatchDetail() {
       <div className="mb-6 mt-1 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="section-title">{batch.name}</h1>
-          <p className="text-sm text-slate-500">{batch.candidates.length} candidates · {batch.assessments.length} assessments</p>
+          <p className="text-sm text-slate-500">{batch.candidates.length} {kindWord}s · {batch.assessments.length} assessments</p>
         </div>
         <button
           onClick={() => window.confirm("Delete this batch? Candidates keep their accounts.") && call(async () => { await api.delete(`/batches/${id}`); navigate("/batches", { replace: true }); })}
@@ -119,7 +122,7 @@ export default function BatchDetail() {
         </ThreeDCard>
 
         <ThreeDCard flat className="p-5">
-          <h2 className="mb-3 font-bold text-slate-800">Candidates</h2>
+          <h2 className="mb-3 font-bold capitalize text-slate-800">{kindWord}s</h2>
           {batch.candidates.length === 0 ? (
             <p className="mb-3 text-sm text-slate-500">None yet.</p>
           ) : (
@@ -138,7 +141,7 @@ export default function BatchDetail() {
 
           {available.length > 0 && (
             <div className="mb-5 rounded-xl bg-slate-50 p-3">
-              <p className="mb-2 text-xs font-semibold text-slate-600">Add existing candidates</p>
+              <p className="mb-2 text-xs font-semibold text-slate-600">Add existing {kindWord}s</p>
               <div className="max-h-32 overflow-auto text-sm">
                 {available.map((c) => (
                   <label key={c.id} className="flex items-center gap-2 py-0.5">
@@ -160,6 +163,8 @@ export default function BatchDetail() {
 
           <AddCandidates
             batchId={id}
+            role={kindRole}
+            label={`New ${kindWord}s`}
             onDone={(created) => {
               setLogins((l) => [...created.map((r) => ({ name: r.name, email: r.email, candidateId: r.candidateId, password: r.password })), ...l]);
               load();

@@ -115,7 +115,6 @@ export default function AnalyticsSection() {
         { label: "Assessments", value: data.totals.assessments, change: data.change.assessments },
         { label: "Questions", value: data.totals.questions, change: data.change.questions },
         { label: "New users", value: data.totals.newUsers, change: data.change.newUsers },
-        { label: "AI spend", value: `$${data.totals.aiCostUSD.toFixed(2)}`, change: data.change.aiCostUSD },
       ]
     : [];
 
@@ -146,7 +145,7 @@ export default function AnalyticsSection() {
         <Loader label="Loading trends..." />
       ) : data ? (
         <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
-          <div className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {kpis.map((k) => (
               <ThreeDCard key={k.label} className="p-5 text-center">
                 <p className="text-3xl font-extrabold text-brand-700">{k.value}</p>
@@ -162,7 +161,6 @@ export default function AnalyticsSection() {
             <TrendChart title="Assessments per day" data={data.daily} dataKey="assessments" />
             <TrendChart title="Questions generated per day" data={data.daily} dataKey="questions" />
             <TrendChart title="New users per day" data={data.daily} dataKey="newUsers" />
-            <TrendChart title="Estimated AI spend per day" data={data.daily} dataKey="aiCostUSD" format={(v) => `$${Number(v).toFixed(2)}`} />
           </div>
 
           <ThreeDCard className="mt-6 p-6">
@@ -179,8 +177,7 @@ export default function AnalyticsSection() {
                     <th className="py-1 pr-3">Date</th>
                     <th className="py-1 pr-3">Assessments</th>
                     <th className="py-1 pr-3">Questions</th>
-                    <th className="py-1 pr-3">New users</th>
-                    <th className="py-1">AI spend</th>
+                    <th className="py-1">New users</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -189,8 +186,7 @@ export default function AnalyticsSection() {
                       <td className="py-1 pr-3">{d.date}</td>
                       <td className="py-1 pr-3">{d.assessments}</td>
                       <td className="py-1 pr-3">{d.questions}</td>
-                      <td className="py-1 pr-3">{d.newUsers}</td>
-                      <td className="py-1">${d.aiCostUSD.toFixed(2)}</td>
+                      <td className="py-1">{d.newUsers}</td>
                     </tr>
                   ))}
                 </tbody>

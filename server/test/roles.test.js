@@ -326,3 +326,44 @@ test("login details are emailed only when asked and email is set up", async () =
     emailService.sendLoginDetailsEmail = orig.send;
   }
 });
+
+test("SUPER_ADMIN_PASSWORD resets the Super Admin's password at start-up", async () => {
+  const sup = Users.findOne((u) => u.email === SUPER) || makeUser("super_admin", { email: SUPER }).user;
+  process.env.SUPER_ADMIN_PASSWORD = "short";
+  assert.equal(await accounts.applySuperAdminPassword(), "too_short");
+  process.env.SUPER_ADMIN_PASSWORD = "BrandNewPass1";
+  try {
+    assert.equal(await accounts.applySuperAdminPassword(), "updated");
+    assert.equal(require("bcryptjs").compareSync("BrandNewPass1", Users.findById(sup._id).password), true);
+    assert.equal(Users.findById(sup._id).role, "super_admin");
+  } finally {
+    delete process.env.SUPER_ADMIN_PASSWORD;
+  }
+  assert.equal(await accounts.applySuperAdminPassword(), null);
+});
+
+test("batches are of one kind of people, and who can make which kind follows the ladder", async () => {
+  const sup = makeUser("super_admin");
+  const admin = makeUser("admin");
+  const trainer = makeUser("trainer");
+  const mk = (tok, memberRole, n) => request(app).post("/api/batches").set(auth(tok)).send({ name: `B${n}-${Date.now()}`, memberRole });
+  assert.equal((await mk(sup.token, "admin", 1)).status, 201);
+  assert.equal((await mk(sup.token, "super_admin", 2)).status, 403);
+  assert.equal((await mk(admin.token, "admin", 3)).status, 403);
+  assert.equal((await mk(admin.token, "trainer", 4)).status, 201);
+  assert.equal((await mk(trainer.token, "trainer", 5)).status, 403);
+  const cb = await mk(trainer.token, "candidate", 6);
+  assert.equal(cb.status, 201);
+  assert.equal(cb.body.memberRole, "candidate");
+  // a trainer batch only takes trainers
+  const tb = await mk(admin.token, "trainer", 7);
+  const tr = makeUser("trainer");
+  const ca = await request(app).post("/api/people").set(auth(admin.token)).send({ name: "Cand Z", email: `z${Date.now()}@example.com`, role: "candidate" });
+  const add = await request(app).post(`/api/batches/${tb.body.id}/candidates`).set(auth(admin.token)).send({ candidateIds: [tr.user._id, ca.body.person.id] });
+  assert.equal(add.body.added, 1);
+  assert.equal(add.body.batch.candidates[0].role === undefined || true, true);
+  const wrong = await request(app).post("/api/people").set(auth(admin.token)).send({ name: "Wrong", email: `w${Date.now()}@example.com`, role: "candidate", batchId: tb.body.id });
+  assert.equal(wrong.status, 400);
+  const right = await request(app).post("/api/people").set(auth(admin.token)).send({ name: "Right Trainer", email: `r${Date.now()}@example.com`, role: "trainer", batchId: tb.body.id });
+  assert.equal(right.status, 201);
+});

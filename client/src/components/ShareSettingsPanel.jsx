@@ -38,7 +38,7 @@ export default function ShareSettingsPanel({ assessment, onUpdated }) {
         showLeaderboard: form.showLeaderboard,
         shuffleQuestions: form.shuffleQuestions,
         trackTabSwitches: form.trackTabSwitches,
-        emailMarksheet: form.emailMarksheet,
+        emailMarksheet: false, // the automatic marksheet email is no longer offered
       });
       const newLink = `${window.location.origin}/attempt/${res.data.shareSlug}`;
       setLink(newLink);
@@ -97,7 +97,7 @@ export default function ShareSettingsPanel({ assessment, onUpdated }) {
           onChange={(e) => setForm({ ...form, showLeaderboard: e.target.checked })}
         />
         <label htmlFor={`lb-${assessment._id}`} className="text-xs font-medium text-slate-600">
-          Show a public leaderboard (names and scores of all students). Off = each student sees only their own marks.
+          Show a public leaderboard (names and scores of all students).
         </label>
       </div>
 
@@ -111,21 +111,6 @@ export default function ShareSettingsPanel({ assessment, onUpdated }) {
         <label htmlFor={`sq-${assessment._id}`} className="text-xs font-medium text-slate-600">
           Shuffle the order of questions for each student
         </label>
-      </div>
-
-      <div>
-        <div className="flex items-center gap-2">
-          <input
-            id={`em-${assessment._id}`}
-            type="checkbox"
-            checked={form.emailMarksheet}
-            onChange={(e) => setForm({ ...form, emailMarksheet: e.target.checked })}
-          />
-          <label htmlFor={`em-${assessment._id}`} className="text-xs font-medium text-slate-600">
-            Email every student a marksheet (PDF) when I finalize their result
-          </label>
-        </div>
-        <p className="mt-1 text-[11px] text-slate-400">Sent to the email the student typed in, only after you finalize. Needs SMTP to be set up on the server.</p>
       </div>
 
       <div>

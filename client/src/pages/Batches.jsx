@@ -4,16 +4,22 @@ import toast from "react-hot-toast";
 import api from "../api/axios";
 import ThreeDCard from "../components/ThreeDCard";
 import Loader from "../components/Loader";
+import { ROLE_LABELS } from "../utils/roles";
 
 export default function Batches() {
   const [batches, setBatches] = useState(null);
   const [name, setName] = useState("");
+  const [kinds, setKinds] = useState(["candidate"]);
+  const [kind, setKind] = useState("candidate");
   const [busy, setBusy] = useState(false);
 
   function load() {
     api
       .get("/batches")
-      .then((res) => setBatches(res.data.batches))
+      .then((res) => {
+        setBatches(res.data.batches);
+        setKinds(res.data.batchRoles);
+      })
       .catch((err) => toast.error(err.friendlyMessage || "Could not load batches."));
   }
   useEffect(load, []);
@@ -22,7 +28,7 @@ export default function Batches() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post("/batches", { name });
+      await api.post("/batches", { name, memberRole: kind });
       setName("");
       load();
     } catch (err) {
@@ -46,6 +52,13 @@ export default function Batches() {
 
       <form onSubmit={create} className="mb-6 flex gap-3">
         <input className="input-field max-w-xs" placeholder="New batch name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+        {kinds.length > 1 && (
+          <select className="input-field !w-44" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {kinds.map((r) => (
+              <option key={r} value={r}>Batch of {ROLE_LABELS[r].toLowerCase()}s</option>
+            ))}
+          </select>
+        )}
         <button disabled={busy} className="btn-primary text-sm">Create batch</button>
       </form>
 
@@ -59,7 +72,7 @@ export default function Batches() {
                 <h3 className="font-bold text-slate-800">{b.name}</h3>
                 {b.trainer && <p className="text-xs text-slate-400">Trainer: {b.trainer.name}</p>}
                 <p className="mt-3 text-sm text-slate-500">
-                  {b.candidateCount} candidate{b.candidateCount === 1 ? "" : "s"} · {b.assessmentCount} assessment{b.assessmentCount === 1 ? "" : "s"}
+                  {b.candidateCount} {ROLE_LABELS[b.memberRole || "candidate"].toLowerCase()}{b.candidateCount === 1 ? "" : "s"} · {b.assessmentCount} assessment{b.assessmentCount === 1 ? "" : "s"}
                 </p>
               </ThreeDCard>
             </Link>
