@@ -53,6 +53,12 @@ export function ReviewList({ review }) {
                   </p>
                 )}
                 {r.explanation && <p className="mt-1 text-xs text-slate-500">{r.explanation}</p>}
+                {r.feedback && (
+                  <p className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                    <span className="font-semibold">Teacher's comment: </span>
+                    {r.feedback}
+                  </p>
+                )}
               </ThreeDCard>
             );
           })}
@@ -124,6 +130,12 @@ export default function AttemptResult({ result, slug }) {
           <p className="mx-auto mt-4 max-w-md rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700">
             {result.pendingCount} written answer{result.pendingCount === 1 ? " is" : "s are"} waiting for your teacher
             ({result.pendingMarks} marks). Your score will go up once they are graded.
+          </p>
+        )}
+        {result.remark && (
+          <p className="mx-auto mt-4 max-w-md whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-left text-sm text-slate-700">
+            <span className="font-semibold">Teacher's remark: </span>
+            {result.remark}
           </p>
         )}
         {result.negativeMarking?.enabled && (

@@ -72,6 +72,10 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
   const [marks, setMarks] = useState({});
   const [initial, setInitial] = useState({}); // what each box held when loaded, to send only real changes
   const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState({});
+  const [initialNotes, setInitialNotes] = useState({});
+  const [remark, setRemark] = useState("");
+  const [initialRemark, setInitialRemark] = useState("");
 
   const show = useCallback((data) => {
     setDetail(data);
@@ -81,6 +85,14 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
     });
     setMarks(m);
     setInitial(m);
+    const n = {};
+    data.questions.forEach((q) => {
+      n[q.questionId] = q.feedback || "";
+    });
+    setNotes(n);
+    setInitialNotes(n);
+    setRemark(data.attempt.remark || "");
+    setInitialRemark(data.attempt.remark || "");
   }, []);
 
   useEffect(() => {
@@ -112,6 +124,9 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
   const finalized = !!detail.attempt.finalized;
   const waiting = detail.attempt.pendingCount || 0;
   const changed = gradable.filter((q) => (marks[q.questionId] ?? "") !== (initial[q.questionId] ?? ""));
+  const notesChanged = detail.questions.filter((q) => (notes[q.questionId] ?? "") !== (initialNotes[q.questionId] ?? ""));
+  const remarkChanged = remark !== initialRemark;
+  const anythingChanged = changed.length > 0 || notesChanged.length > 0 || remarkChanged;
 
   async function save() {
     for (const q of changed) {
@@ -123,7 +138,7 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
         return false;
       }
     }
-    if (changed.length === 0) return true;
+    if (!anythingChanged) return true;
     setBusy(true);
     try {
       const body = {};
@@ -131,7 +146,13 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
         const v = marks[q.questionId];
         body[q.questionId] = v === "" || v === undefined ? null : Number(v);
       });
-      const res = await api.patch(`/assessments/${assessmentId}/attempts/${attemptId}/grade`, { marks: body });
+      const feedback = {};
+      notesChanged.forEach((q) => {
+        feedback[q.questionId] = notes[q.questionId] || "";
+      });
+      const payload = { marks: body, feedback };
+      if (remarkChanged) payload.remark = remark;
+      const res = await api.patch(`/assessments/${assessmentId}/attempts/${attemptId}/grade`, payload);
       show(res.data);
       onChanged();
       toast.success("Marks saved.");
@@ -230,7 +251,7 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
             </div>
           )}
           {q.yourAnswer && (
-            <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <label htmlFor={`m-${q.questionId}`}>{q.auto ? "Marks (automatic, you can change it)" : "Marks"}</label>
               <input
                 id={`m-${q.questionId}`}
@@ -245,12 +266,34 @@ function AttemptDetail({ assessmentId, attemptId, onChanged }) {
               <span>out of {q.marks}</span>
             </div>
           )}
+          {q.yourAnswer && (
+            <textarea
+              rows={2}
+              maxLength={1000}
+              placeholder="Your comment on this answer (the student sees it after you finalize)"
+              className="input-field mt-2 text-sm"
+              value={notes[q.questionId] ?? ""}
+              onChange={(e) => setNotes({ ...notes, [q.questionId]: e.target.value })}
+            />
+          )}
         </div>
       ))}
+      <div className="rounded-lg border border-slate-100 bg-white p-3">
+        <label htmlFor="attempt-remark" className="text-sm font-semibold text-slate-700">Overall remark for this student</label>
+        <textarea
+          id="attempt-remark"
+          rows={2}
+          maxLength={2000}
+          placeholder="Optional. Shown with the result once you finalize."
+          className="input-field mt-1 text-sm"
+          value={remark}
+          onChange={(e) => setRemark(e.target.value)}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
-        {changed.length > 0 && (
+        {anythingChanged && (
           <button onClick={save} disabled={busy} className="btn-secondary !py-1.5 !px-4 text-sm">
-            {busy ? "Saving..." : "Save marks"}
+            {busy ? "Saving..." : "Save marks and comments"}
           </button>
         )}
         {!finalized && (

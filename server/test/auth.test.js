@@ -71,7 +71,7 @@ test("a wrong password and an unknown email get exactly the same answer", async 
   assert.equal(real.status, 401);
   assert.equal(ghost.status, 401);
   assert.equal(real.body.message, ghost.body.message);
-  assert.match(real.body.message, /^Invalid email or password\./);
+  assert.match(real.body.message, /^Invalid email, Candidate ID or password\./);
 });
 
 test("the lock-out behaves identically for real and unknown emails", async () => {
@@ -108,7 +108,7 @@ test("a disabled account is only revealed to someone who knows the password", as
   const { email } = account({ isDisabled: true });
   const wrong = await login({ email, password: "nope" });
   assert.equal(wrong.status, 401);
-  assert.match(wrong.body.message, /^Invalid email or password\./);
+  assert.match(wrong.body.message, /^Invalid email, Candidate ID or password\./);
   const right = await login({ email, password: "correct horse 9" });
   assert.equal(right.status, 403);
 });

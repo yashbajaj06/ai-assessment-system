@@ -75,11 +75,10 @@ export default function Login() {
         </div>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate={false}>
           <input
-            type="email"
+            type="text"
             required
-            placeholder="Email"
+            placeholder="Email or Candidate ID"
             autoComplete="username"
-            inputMode="email"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
@@ -106,7 +105,7 @@ export default function Login() {
           {error && (
             <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
               {error}
-              {error === "Invalid email or password." && (
+              {error.startsWith("Invalid email") && (
                 <>
                   {" "}Check both and try again, or <Link to="/forgot-password" className="font-semibold underline">reset your password</Link>.
                 </>

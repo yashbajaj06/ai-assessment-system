@@ -30,7 +30,9 @@ export default function Navbar() {
   const { user, logout, isAdmin, isCandidate } = useAuth();
   const navigate = useNavigate();
   // On an assessment link the only thing to do is solve the test: no app links, no sign-up.
-  const solving = useLocation().pathname.startsWith("/attempt/");
+  const { pathname } = useLocation();
+  const solving = pathname.startsWith("/attempt/");
+  const askToChange = !!user?.mustChangePassword && !solving && pathname !== "/profile";
 
   const linkClass = ({ isActive }) =>
     `text-sm font-medium transition-colors ${isActive ? "text-brand-700" : "text-slate-500 hover:text-brand-600"}`;
@@ -55,6 +57,11 @@ export default function Navbar() {
               <Link to="/profile" className="hidden text-sm font-medium text-slate-500 hover:text-brand-600 sm:inline">
                 Hi, {user.name?.split(" ")[0]}
               </Link>
+              {!solving && (
+                <Link to="/profile#password" className="hidden whitespace-nowrap text-sm font-medium text-slate-500 hover:text-brand-600 sm:inline">
+                  Change password
+                </Link>
+              )}
               <button
                 onClick={() => {
                   logout();
@@ -73,6 +80,12 @@ export default function Navbar() {
           )}
         </div>
       </div>
+
+      {askToChange && (
+        <div className="border-t border-amber-100 bg-amber-50 px-6 py-2 text-center text-sm text-amber-800">
+          Your password was set by someone else. <Link to="/profile#password" className="font-semibold underline">Change it now</Link> so only you know it.
+        </div>
+      )}
 
       {/* On phones the links above are hidden, so they get their own scrollable row. */}
       <nav className={`${solving ? "hidden" : "flex md:hidden"} items-center gap-5 overflow-x-auto whitespace-nowrap border-t border-slate-100 px-6 py-2`} aria-label="Main">

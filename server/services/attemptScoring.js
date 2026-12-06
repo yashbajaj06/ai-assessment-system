@@ -196,6 +196,24 @@ function applyManualMarks(perQuestion, marksByQuestion) {
   return { perQuestion: next };
 }
 
+const MAX_FEEDBACK = 1000;
+function applyFeedback(perQuestion, feedbackByQuestion) {
+  if (feedbackByQuestion === undefined || feedbackByQuestion === null) return { perQuestion };
+  if (typeof feedbackByQuestion !== "object" || Array.isArray(feedbackByQuestion)) {
+    return { error: "feedback must be an object of questionId -> text." };
+  }
+  const next = perQuestion.map((e) => ({ ...e }));
+  const byId = new Map(next.map((e) => [e.questionId, e]));
+  for (const [questionId, value] of Object.entries(feedbackByQuestion)) {
+    const entry = byId.get(questionId);
+    if (!entry) return { error: "One of the questions isn't part of this attempt." };
+    const text = String(value === null || value === undefined ? "" : value).trim().slice(0, MAX_FEEDBACK);
+    if (text) entry.feedback = text;
+    else delete entry.feedback;
+  }
+  return { perQuestion: next };
+}
+
 // What a question's row should say: correct / wrong / unanswered / pending / graded.
 function statusOf(entry) {
   if (!entry.answered) return "unanswered";
@@ -230,6 +248,7 @@ function buildReview({ perQuestion, questions, answers = [], includeAnswers }) {
       awarded: entry.awarded,
       codeRun: entry.codeRun || null,
       overridden: !!entry.overridden,
+      feedback: entry.feedback || "",
     };
     if (includeAnswers) {
       row.correctAnswer = q.correctAnswer || "";
@@ -307,6 +326,7 @@ module.exports = {
   gradeAttempt,
   summarize,
   applyManualMarks,
+  applyFeedback,
   buildReview,
   statusOf,
   round2,

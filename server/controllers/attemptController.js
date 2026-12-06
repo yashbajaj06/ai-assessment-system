@@ -739,7 +739,7 @@ function attemptDetail(assessment, attempt, questions) {
   const perQuestion = snapshotOf(assessment, attempt, questions);
   const suggestions = (attempt.aiMarking && attempt.aiMarking.suggestions) || {};
   return {
-    attempt: summaryRow(assessment, attempt, questions),
+    attempt: { ...summaryRow(assessment, attempt, questions), remark: attempt.remark || "" },
     ai: aiInfo(attempt),
     questions: scoring
       .buildReview({ perQuestion, questions, answers: attempt.answers || [], includeAnswers: true })
@@ -772,7 +772,10 @@ async function gradeAttemptManually(req, res, next) {
     if (!attempt) return res.status(404).json({ message: "Attempt not found." });
 
     const questions = activeQuestions(assessment);
-    const result = scoring.applyManualMarks(snapshotOf(assessment, attempt, questions), (req.body || {}).marks);
+    const body = req.body || {};
+    let result = scoring.applyManualMarks(snapshotOf(assessment, attempt, questions), body.marks === undefined ? {} : body.marks);
+    if (result.error) return res.status(400).json({ message: result.error });
+    result = scoring.applyFeedback(result.perQuestion, body.feedback);
     if (result.error) return res.status(400).json({ message: result.error });
 
     const summary = scoring.summarize(result.perQuestion);
@@ -785,6 +788,11 @@ async function gradeAttemptManually(req, res, next) {
       gradedAt: new Date().toISOString(),
       gradedBy: req.user._id,
     };
+    if (body.remark !== undefined) {
+      const remark = String(body.remark === null ? "" : body.remark).trim().slice(0, 2000);
+      if (remark) updatedAttempt.remark = remark;
+      else delete updatedAttempt.remark;
+    }
     Assessments.update(assessment._id, { attempts: attempts.map((a) => (a._id === attempt._id ? updatedAttempt : a)) });
 
     res.json(attemptDetail(assessment, updatedAttempt, questions));
@@ -1249,6 +1257,7 @@ async function getSharedResult(req, res, next) {
       percentage: summary.percentage,
       pendingCount: 0,
       pendingMarks: 0,
+      remark: attempt.remark || "",
       negativeMarking: assessment.negativeMarking || { enabled: false, value: 0 },
       reviewEnabled,
       leaderboardEnabled: showLeaderboardOf(assessment),

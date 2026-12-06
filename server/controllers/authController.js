@@ -15,7 +15,7 @@ const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function toPublicUser(user) {
   const { _id, name, email, institute, isEmailVerified } = user;
-  return { id: _id, name, email, role: roleOf(user), candidateId: user.candidateId || null, institute, isEmailVerified: !!isEmailVerified };
+  return { id: _id, name, email, role: roleOf(user), candidateId: user.candidateId || null, institute, isEmailVerified: !!isEmailVerified, mustChangePassword: !!user.mustChangePassword };
 }
 
 // New accounts are trainers; the Super Admin's address is the one exception.
@@ -126,8 +126,12 @@ async function login(req, res, next) {
       return res.status(400).json({ message: "Email and password are required." });
     }
 
+    // The first box takes an email address or a Candidate ID (like CAN-7K3Q9X).
     const normalizedEmail = email.trim().toLowerCase();
-    let user = Users.findOne((u) => u.email === normalizedEmail);
+    const wantedId = email.trim().toUpperCase();
+    let user = normalizedEmail.includes("@")
+      ? Users.findOne((u) => u.email === normalizedEmail)
+      : Users.findOne((u) => u.candidateId && u.candidateId === wantedId);
     // An expired lock starts a fresh count, the same as for an email with no account.
     if (user && user.lockUntil && new Date(user.lockUntil).getTime() <= Date.now()) {
       user = Users.update(user._id, { failedLoginAttempts: 0, lockUntil: null }) || user;
@@ -136,7 +140,9 @@ async function login(req, res, next) {
     const lockedUntil = user ? (user.lockUntil ? new Date(user.lockUntil).getTime() : 0) : (ghostRecord(normalizedEmail) || {}).lockUntil || 0;
     if (lockedUntil > Date.now()) return res.status(423).json({ message: lockMessage(lockedUntil) });
 
-    const match = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+    // A password pasted with a space at either end still works.
+    let match = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+    if (user && !match && password !== password.trim() && password.trim()) match = await bcrypt.compare(password.trim(), user.password);
     if (!user || !match) {
       let lockUntil = 0;
       if (user) {
@@ -151,7 +157,7 @@ async function login(req, res, next) {
         lockUntil = noteGhostFailure(normalizedEmail).lockUntil || 0;
       }
       if (lockUntil) return res.status(423).json({ message: lockMessage(lockUntil) });
-      return res.status(401).json({ message: "Invalid email or password. If someone else created this account for you, use \"Forgot password\" or ask them to set a new password." });
+      return res.status(401).json({ message: "Invalid email, Candidate ID or password. If someone else created this account for you, ask them to set a new password." });
     }
 
     user = keepSuperAdmin(user);
@@ -274,16 +280,17 @@ async function changePassword(req, res, next) {
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ message: "Current and new password are both required." });
     }
-    if (newPassword.length < 6) return res.status(400).json({ message: "New password must be at least 6 characters." });
+    if (typeof newPassword !== "string" || newPassword.length < 8) return res.status(400).json({ message: "New password must be at least 8 characters." });
 
     const user = Users.findById(req.user._id);
     const match = await bcrypt.compare(currentPassword, user.password);
     if (!match) return res.status(401).json({ message: "Current password is incorrect." });
+    if (newPassword === currentPassword) return res.status(400).json({ message: "Choose a password different from the current one." });
 
     const hashed = await bcrypt.hash(newPassword, 10);
-    const updated = Users.update(req.user._id, { password: hashed, tokenVersion: (user.tokenVersion || 0) + 1 });
+    const updated = Users.update(req.user._id, { password: hashed, mustChangePassword: false, tokenVersion: (user.tokenVersion || 0) + 1 });
     const token = generateToken(updated);
-    res.json({ message: "Password updated.", token });
+    res.json({ message: "Password updated.", token, user: toPublicUser(updated) });
   } catch (err) {
     next(err);
   }
@@ -333,6 +340,7 @@ async function resetPassword(req, res, next) {
     const hashed = await bcrypt.hash(newPassword, 10);
     Users.update(user._id, {
       password: hashed,
+      mustChangePassword: false,
       resetPasswordTokenHash: null,
       resetPasswordExpires: null,
       tokenVersion: (user.tokenVersion || 0) + 1, // sign out every existing session, including whoever reset it

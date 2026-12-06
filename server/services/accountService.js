@@ -25,6 +25,7 @@ async function setPassword(user, chosen) {
   const password = chosen ? String(chosen) : generatePassword();
   Users.update(user._id, {
     password: await bcrypt.hash(password, 10),
+    mustChangePassword: true,
     tokenVersion: (user.tokenVersion || 0) + 1,
     failedLoginAttempts: 0,
     lockUntil: null,
@@ -63,6 +64,7 @@ async function createAccount({ name, email, role, institute = "", password, crea
     name: cleanedName,
     email: normalizedEmail,
     password: await bcrypt.hash(plain, 10),
+    mustChangePassword: true,
     institute: String(institute || "").trim().slice(0, 120),
     role,
     ...(role === "candidate" ? { candidateId: newCandidateId() } : {}),
@@ -137,6 +139,24 @@ function ensureSuperAdmin() {
   return false;
 }
 
+// Emergency way back in: if SUPER_ADMIN_PASSWORD is set in the server's
+// environment, the Super Admin's password becomes that value at start-up
+// (the account is made if it doesn't exist). Remove the variable afterwards.
+async function applySuperAdminPassword() {
+  const pw = String(process.env.SUPER_ADMIN_PASSWORD || "");
+  if (!pw) return null;
+  if (pw.length < 8) return "too_short";
+  const email = superAdminEmail();
+  const user = Users.findOne((u) => u.email === email);
+  if (user) {
+    await setPassword(user, pw);
+    Users.update(user._id, { role: "super_admin", isDisabled: false });
+    return "updated";
+  }
+  await createAccount({ name: "Super Admin", email, role: "super_admin", password: pw });
+  return "created";
+}
+
 // Runs once per database, at start-up.
 function runStartupTasks() {
   const state = Meta.findOne((m) => m.key === MIGRATION_KEY);
@@ -161,5 +181,6 @@ module.exports = {
   restoreAccounts,
   ensureSuperAdmin,
   runStartupTasks,
+  applySuperAdminPassword,
   roleOf,
 };
