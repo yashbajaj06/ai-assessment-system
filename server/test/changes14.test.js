@@ -156,3 +156,16 @@ test("feedback for a question outside the paper is refused, and another teacher 
   const other = makeUser("trainer");
   assert.equal((await request(app).patch(base).set(auth(other.token)).send({ feedback: {} })).status, 404);
 });
+
+test("the change-password box is shown only until it is closed or answered", async () => {
+  const trainer = makeUser("trainer");
+  const made = await newCandidate(trainer, "d");
+  const t = (await login(made.person.candidateId, made.password)).body.token;
+  assert.equal((await request(app).get("/api/auth/me").set(auth(t))).body.mustChangePassword, true);
+  const seen = await request(app).post("/api/auth/me/password-prompt-seen").set(auth(t));
+  assert.equal(seen.status, 200);
+  assert.equal((await request(app).get("/api/auth/me").set(auth(t))).body.mustChangePassword, false);
+  assert.equal((await login(made.person.candidateId, made.password)).body.user.mustChangePassword, false);
+  const own = makeUser("trainer");
+  assert.equal((await request(app).get("/api/auth/me").set(auth(own.token))).body.mustChangePassword, false);
+});

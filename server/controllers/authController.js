@@ -296,6 +296,17 @@ async function changePassword(req, res, next) {
   }
 }
 
+// POST /api/auth/me/password-prompt-seen - the one-time "change your password"
+// box has been shown (and closed or answered), so it is not shown again.
+async function passwordPromptSeen(req, res, next) {
+  try {
+    const updated = Users.update(req.user._id, { mustChangePassword: false });
+    res.json({ user: toPublicUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // POST /api/auth/forgot-password { email }
 // Always replies with the same generic success message whether or not the
 // email exists - this is deliberate: it stops the endpoint being usable to
@@ -401,6 +412,7 @@ module.exports = {
   me,
   updateProfile,
   changePassword,
+  passwordPromptSeen,
   getConfig,
   googleLogin,
   forgotPassword,

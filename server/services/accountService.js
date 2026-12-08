@@ -150,10 +150,11 @@ async function applySuperAdminPassword() {
   const user = Users.findOne((u) => u.email === email);
   if (user) {
     await setPassword(user, pw);
-    Users.update(user._id, { role: "super_admin", isDisabled: false });
+    Users.update(user._id, { role: "super_admin", isDisabled: false, mustChangePassword: false });
     return "updated";
   }
-  await createAccount({ name: "Super Admin", email, role: "super_admin", password: pw });
+  const made = await createAccount({ name: "Super Admin", email, role: "super_admin", password: pw });
+  if (made.user) Users.update(made.user._id, { mustChangePassword: false });
   return "created";
 }
 

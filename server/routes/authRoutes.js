@@ -14,6 +14,7 @@ router.post("/google", authLimiter, ctrl.googleLogin);
 router.get("/me", requireAuth, ctrl.me);
 router.patch("/me", requireAuth, ctrl.updateProfile);
 router.patch("/me/password", requireAuth, ctrl.changePassword);
+router.post("/me/password-prompt-seen", requireAuth, ctrl.passwordPromptSeen);
 
 router.post("/forgot-password", authLimiter, ctrl.forgotPassword);
 router.post("/reset-password/:token", authLimiter, ctrl.resetPassword);

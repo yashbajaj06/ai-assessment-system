@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar";
+import PasswordPrompt from "./components/PasswordPrompt";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AdminRoute from "./components/AdminRoute";
 import TeacherRoute from "./components/TeacherRoute";
@@ -44,6 +45,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#f4f6fd]">
       <Navbar />
+      <PasswordPrompt />
       <Suspense fallback={<Loader label="Loading..." />}>
         <Routes>
           <Route path="/" element={<TeacherRoute><Landing /></TeacherRoute>} />

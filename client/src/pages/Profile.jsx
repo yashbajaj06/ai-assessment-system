@@ -109,9 +109,6 @@ export default function Profile() {
 
       <ThreeDCard className="p-7">
         <h2 id="password" className="mb-1 font-bold text-slate-800">Change password</h2>
-        {user.mustChangePassword && (
-          <p className="mb-4 text-sm text-slate-500">Your password was set by someone else. Type it as the current password and choose one only you know.</p>
-        )}
         <form onSubmit={savePassword} className="space-y-4">
           <input
             type="password"
